@@ -321,15 +321,16 @@ test('Progress stream reports real stage boundaries, transcript, errors and canc
       })
       return { actions: [weight] }
     }
-  }, secret))
+  }, secret, () => [{ at: new Date().toISOString(), source: 'services', level: 'warn', message: 'Тестовый вывод сервиса' }]))
   const { url, close } = await apiServer(app)
   t.after(async () => { releaseSpeech(); releaseModel(); close(); await db.end() })
   const { readAgentPreview } = await import('../src/agent-progress.js')
   const { agentProgressType } = await import('../shared/agent-progress.js')
-  async function send(body: Blob | string, signal?: AbortSignal) {
+  async function send(body: Blob | string, signal?: AbortSignal, logs = false) {
     return fetch(url + '/api/agent/preview', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + secret, Accept: agentProgressType,
+        ...(logs ? { 'X-Trellis-Diagnostics': '1' } : {}),
         'Content-Type': typeof body === 'string' ? 'application/json' : 'audio/wav' },
       body, signal
     })
@@ -350,10 +351,16 @@ test('Progress stream reports real stage boundaries, transcript, errors and canc
   assert.equal(preview.actions.length, 1)
   assert.equal((await db.query('SELECT * FROM journal_entries')).rows.length, 0)
   mode = 'error'
-  const failed = await send(JSON.stringify({ text: 'Тест ошибки' }))
+  const failed = await send(JSON.stringify({ text: 'Тест ошибки' }), undefined, true)
+  const logEntries: import('../shared/agent-progress.js').DiagnosticEntry[] = []
   const errorStages: string[] = []
-  await assert.rejects(readAgentPreview(failed, stage => errorStages.push(stage)), /Модель недоступна/)
+  await assert.rejects(readAgentPreview(failed, stage => errorStages.push(stage), entry => logEntries.push(entry)), /Модель недоступна/)
   assert.deepEqual(errorStages, ['interpreting'])
+  assert.match(JSON.stringify(logEntries), /Тест ошибки/)
+  assert.match(JSON.stringify(logEntries), /Модель недоступна/)
+  assert.match(JSON.stringify(logEntries), /Тестовый вывод сервиса/)
+  const legacyFailure = await send(JSON.stringify({ text: 'Без диагностики' }))
+  assert.doesNotMatch(await legacyFailure.text(), /"type":"log"/)
   mode = 'cancel'
   const controller = new AbortController()
   const pending = await send(JSON.stringify({ text: 'Тест отмены' }), controller.signal)
@@ -373,4 +380,39 @@ test('Progress stream reports real stage boundaries, transcript, errors and canc
   const later = await readAgentPreview(retry!, () => {})
   assert.equal(later.actions.length, 1)
   assert.equal((await db.query('SELECT * FROM agent_actions')).rows.length, 0)
+})
+
+test('Model diagnostics distinguish HTTP, transport and parse errors without exposing thinking or credentials', async (t) => {
+  const { redactDiagnostic } = await import('../server/agent/diagnostics.js')
+  const entries: import('../shared/agent-progress.js').DiagnosticEntry[] = []
+  let mode = 'http'
+  const fake = express().post('/api/chat', (_, res) => {
+    if (mode === 'http') res.status(404).json({ error: 'model not found; Bearer abc-secret' })
+    else if (mode === 'invalid-http') res.type('json').send('not JSON')
+    else if (mode === 'invalid-content') res.json({ message: { content: 'not commands', thinking: 'PRIVATE_THINKING' } })
+    else res.json({ message: { content: JSON.stringify({ actions: [weight] }), thinking: 'PRIVATE_THINKING' },
+      eval_count: 100, total_duration: 123000000 })
+  })
+  const { url, close } = await apiServer(fake)
+  t.after(close)
+  const model = localModels({ TRELLIS_LLM_URL: url })
+  const run = () => model.interpret('тест', '2024-03-01', undefined, entry => entries.push(entry))
+  await assert.rejects(run(), /HTTP 404/)
+  assert.match(JSON.stringify(entries), /model not found/)
+  assert.doesNotMatch(JSON.stringify(entries), /abc-secret/)
+  mode = 'invalid-http'
+  await assert.rejects(run(), /некорректный JSON/)
+  mode = 'invalid-content'
+  await assert.rejects(run(), /некорректный ответ/)
+  assert.match(JSON.stringify(entries), /not commands/)
+  mode = 'success'
+  assert.deepEqual(await run(), { actions: [weight] })
+  assert.match(JSON.stringify(entries), /eval_count/)
+  assert.match(JSON.stringify(entries), /POST http:\/\/127\.0\.0\.1/)
+  assert.doesNotMatch(JSON.stringify(entries), /PRIVATE_THINKING|Ты извлекаешь факты/)
+  assert.equal(redactDiagnostic('value: my-secret', { TRELLIS_AGENT_TOKEN: 'my-secret' }), 'value: [скрыто]')
+  const closed = await apiServer(express())
+  closed.close()
+  await assert.rejects(localModels({ TRELLIS_LLM_URL: closed.url }).interpret('test', '2024-03-01', undefined, e => entries.push(e)))
+  assert.match(JSON.stringify(entries), /ECONNREFUSED|fetch failed/)
 })

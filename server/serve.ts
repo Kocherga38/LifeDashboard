@@ -1,4 +1,5 @@
 import { agentApi } from './agent/api.js'
+import type { DiagnosticEntry } from '../shared/agent-progress.js'
 import express from 'express'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -38,6 +39,7 @@ export async function startServer(
   options: {
     dev: boolean; open?: boolean; port?: number; lan?: boolean; lanPassword?: string
     onStart?: () => Promise<void>; onClose?: () => Promise<void>
+    serviceDiagnostics?: () => DiagnosticEntry[]
   }
 ) {
   const lan = options.lan ?? process.env.TRELLIS_LAN === '1'
@@ -93,7 +95,7 @@ export async function startServer(
     }
     next()
   })
-  app.use('/api/agent', agentApi(db))
+  app.use('/api/agent', agentApi(db, undefined, undefined, options.serviceDiagnostics))
   app.use(createPersonalApi(db))
   app.use(createPlanningApi(db))
   app.use(createMealTemplatesApi(db))

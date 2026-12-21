@@ -135,3 +135,26 @@ test('Recording and current processing stage render accessible, distinct control
   assert.match(markup, /Отменить разбор/)
   assert.equal((markup.match(/<li[^>]*data-state="done"/g) ?? []).length, 3)
 })
+
+test('Diagnostic events remain available after an error and the expandable log displays escaped plain text', async () => {
+  const entry = { at: '2026-12-21T10:00:00Z', source: 'llm', level: 'error',
+    message: 'HTTP 404', detail: '<script>private model log</script>' } as const
+  const received: unknown[] = []
+  await assert.rejects(readAgentPreview(new Response(
+    JSON.stringify({ type: 'log', entry }) + '\n' +
+    JSON.stringify({ type: 'error', error: 'Модель не найдена' }) + '\n',
+    { headers: { 'Content-Type': agentProgressType } }),
+    () => {}, e => received.push(e)), /Модель не найдена/)
+  assert.deepEqual(received, [entry])
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { AgentDiagnostics, formatDiagnostics } = await import('../src/AgentDiagnostics.js')
+  assert.match(formatDiagnostics([entry]), /\[ERROR\].*HTTP 404/)
+  const markup = renderToStaticMarkup(createElement(AgentDiagnostics, {
+    entries: [entry], open: true, onOpenChange() {}, onClear() {}, busy: false
+  }))
+  assert.match(markup, /Журнал диагностики/)
+  assert.match(markup, /Скопировать журнал/)
+  assert.match(markup, /&lt;script&gt;/)
+  assert.doesNotMatch(markup, /<script>/)
+})

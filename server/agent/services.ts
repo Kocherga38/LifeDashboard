@@ -7,6 +7,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { localEndpoint } from './models.js'
+import { redactDiagnostic, report as reportDiagnostic } from './diagnostics.js'
+import type { DiagnosticEntry } from '../../shared/agent-progress.js'
 
 type Kind = 'ollama' | 'whisper'
 type Owned = { child: ChildProcess; done: Promise<void>; exited: boolean; ready: boolean }
@@ -133,8 +135,29 @@ export function createLocalModelServices(options: Options = {}) {
   const env = options.env ?? process.env
   const home = options.home ?? homedir()
   const root = options.root ?? rootDir
-  const log = options.log ?? console.log
-  const warn = options.warn ?? console.warn
+  const lifecycle: DiagnosticEntry[] = []
+  const output: Record<Kind, string> = { ollama: '', whisper: '' }
+  const launched = new Set<Kind>()
+  const remember = (message: string, level: 'info' | 'warn') => {
+    reportDiagnostic(entry => { lifecycle.push(entry); if (lifecycle.length > 30) lifecycle.shift() },
+      'services', redactDiagnostic(message, env), undefined, level)
+  }
+  const log = (message: string) => { remember(message, 'info'); (options.log ?? console.log)(message) }
+  const warn = (message: string) => { remember(message, 'warn'); (options.warn ?? console.warn)(message) }
+  const capture = (kind: Kind, chunk: string) => {
+    // Drain both streams and keep only a bounded recent tail in RAM.
+    output[kind] = (output[kind] + chunk).slice(-12000)
+  }
+  function diagnostics() {
+    const entries = [...lifecycle]
+    for (const kind of ['ollama', 'whisper'] as const) {
+      reportDiagnostic(entry => entries.push(entry), 'services', title[kind] + ' · недавний вывод процесса',
+        launched.has(kind)
+          ? redactDiagnostic(output[kind], env) || 'Процесс пока не выводил сообщений.'
+          : 'Trellis не запускал процесс; его stdout/stderr недоступны.')
+    }
+    return entries
+  }
   const timeoutMs = options.timeoutMs ?? 45000
   const pollMs = options.pollMs ?? 350
   const controller = new AbortController()
@@ -178,10 +201,16 @@ export function createLocalModelServices(options: Options = {}) {
       cwd: root,
       // Do not hand DB credentials or agent tokens to model subprocesses.
       env: serviceEnv,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       shell: false
     })
+    launched.add(kind)
+    output[kind] = ''
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.setEncoding('utf8')
+      stream?.on('data', (chunk: string) => capture(kind, chunk))
+    }
     let finish!: () => void
     const done = new Promise<void>((resolve) => { finish = resolve })
     const item: Owned = { child, done, exited: false, ready: false }
@@ -194,8 +223,11 @@ export function createLocalModelServices(options: Options = {}) {
       if (item.ready && !signal.aborted)
         warn(`[ИИ] ${title[kind]} остановлен. Перезапусти Trellis или запусти сервис вручную.`)
     }
-    child.once('error', exited)
-    child.once('exit', exited)
+    child.once('error', (error) => { capture(kind, '\nОшибка запуска: ' + error.message + '\n'); exited() })
+    child.once('exit', (code, signal) => {
+      capture(kind, '\nПроцесс завершился: ' + (signal ?? code) + '\n')
+      exited()
+    })
     return item
   }
 
@@ -280,7 +312,11 @@ export function createLocalModelServices(options: Options = {}) {
   function start() {
     if (starting) return starting
     starting = (async () => {
-      if (env.TRELLIS_AUTOSTART_MODELS === '0' || signal.aborted) return
+      if (signal.aborted) return
+      if (env.TRELLIS_AUTOSTART_MODELS === '0') {
+        remember('Автоматический запуск моделей отключён.', 'info')
+        return
+      }
       process.once('exit', emergencyStop)
       await Promise.all((['ollama', 'whisper'] as const).map(async (kind) => {
         try { await startOne(kind) }
@@ -305,5 +341,5 @@ export function createLocalModelServices(options: Options = {}) {
     return stopping
   }
 
-  return { start, stop }
+  return { start, stop, diagnostics }
 }

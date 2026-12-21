@@ -129,3 +129,20 @@
   .agent-record-dot, .agent-stage-track span[data-state='active'], .agent-status-icon.spinning::after { animation: none; }
   .agent-waveform span { transition: none; }
 }
+
+.agent-diagnostics { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
+.agent-diagnostics .agent-diagnostics-toggle {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px; text-align: left; border: 0; border-radius: 0;
+}
+.agent-diagnostics-toggle > span:last-child { font-size: 12px; font-weight: 500; }
+.agent-diagnostics-errors { color: #ffc3b5; }
+.agent-diagnostics-body { display: grid; gap: 12px; padding: 14px; min-width: 0; }
+.agent-diagnostics-log {
+  background: #131e18; border: 1px solid var(--line); color: #c7d8c6;
+  padding: 12px; margin: 0; border-radius: 8px; max-height: 360px; overflow: auto;
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.agent-diagnostics-body .agent-activity-actions { justify-content: flex-end; }
+.agent-diagnostics-body .agent-activity-actions span { flex: 1 1 100px; font-size: 12px; }

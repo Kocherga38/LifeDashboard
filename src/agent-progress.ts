@@ -1,8 +1,9 @@
-import { agentProgressType, type AgentPreview, type AgentProgressEvent, type AgentStage } from '../shared/agent-progress'
+import { agentProgressType, type AgentPreview, type AgentProgressEvent, type AgentStage, type DiagnosticSink } from '../shared/agent-progress'
 
 export async function readAgentPreview(
   response: Response,
-  onStage: (stage: AgentStage, text?: string) => void
+  onStage: (stage: AgentStage, text?: string) => void,
+  onLog?: DiagnosticSink
 ): Promise<AgentPreview> {
   if (!response.ok) {
     const data = await response.json().catch(() => null)
@@ -19,6 +20,7 @@ export async function readAgentPreview(
     if (!raw.trim()) return
     const event: AgentProgressEvent = JSON.parse(raw)
     if (event.type === 'stage') onStage(event.stage, event.text)
+    else if (event.type === 'log') onLog?.(event.entry)
     else if (event.type === 'error') throw new Error(event.error)
     else if (event.type === 'result') result = event.preview
   }

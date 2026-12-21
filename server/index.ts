@@ -12,7 +12,8 @@ try {
     lan: process.argv.includes('--lan') || process.env.TRELLIS_LAN === '1',
     open: process.env.NO_OPEN !== '1',
     onStart: services.start,
-    onClose: services.stop
+    onClose: services.stop,
+    serviceDiagnostics: services.diagnostics
   })
 } catch (error) {
   await services.stop()

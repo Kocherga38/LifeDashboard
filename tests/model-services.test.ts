@@ -38,6 +38,8 @@ fs.appendFileSync(process.env.TEST_EVENTS, JSON.stringify({
   pid:process.pid, ollama, args, host, port, noCloud:process.env.OLLAMA_NO_CLOUD,
   hasSecrets: !!(process.env.PGPASSWORD || process.env.DATABASE_URL || process.env.TRELLIS_AGENT_TOKEN)
 })+'\\n')
+console.error((ollama ? 'ollama' : 'whisper') + ' diagnostic stderr ready');
+console.log('diagnostic stdout ready');
 if(process.env.TEST_SLOW === '1') {
   setInterval(()=>{},1000)
 } else {
@@ -105,6 +107,9 @@ test('Starts the installed Ollama and Whisper from PATH, reuses startup, isolate
     assert.match(f.logs.join('\n'), /qwen3:8b доступна/)
     assert.match(f.logs.join('\n'), /распознавание речи доступно/)
     assert.deepEqual(f.warnings, [])
+    assert.match(JSON.stringify(services.diagnostics()), /ollama diagnostic stderr ready/)
+    assert.match(JSON.stringify(services.diagnostics()), /whisper diagnostic stderr ready/)
+    assert.match(JSON.stringify(services.diagnostics()), /diagnostic stdout ready/)
     await Promise.all([services.stop(), services.stop()])
     for (const event of events) assert.throws(() => process.kill(event.pid, 0), /ESRCH/)
   } finally { await services.stop(); await f.cleanup() }
@@ -123,6 +128,7 @@ test('Reuses existing model services, reports absent LLM and preserves external 
     assert.deepEqual(await f.events(), [])
     assert.match(f.warnings.join('\n'), /модели qwen3:8b нет/)
     assert.match(f.logs.join('\n'), /Whisper уже запущен/)
+    assert.match(JSON.stringify(services.diagnostics()), /stdout\/stderr недоступны/)
     await services.stop()
     assert.equal((await fetch(ollama.url)).status, 200)
     assert.equal((await fetch(whisper.url)).status, 200)
@@ -170,6 +176,9 @@ test('Cancellation during startup terminates owned children without waiting for 
     await pending
     for (const event of events) assert.throws(() => process.kill(event.pid, 0), /ESRCH/)
     assert.deepEqual(f.warnings, [])
+    assert.match(JSON.stringify(services.diagnostics()), /ollama diagnostic stderr ready/)
+    assert.match(JSON.stringify(services.diagnostics()), /whisper diagnostic stderr ready/)
+    assert.match(JSON.stringify(services.diagnostics()), /diagnostic stdout ready/)
   } finally { await services.stop(); await f.cleanup() }
 })
 

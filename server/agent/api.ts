@@ -8,7 +8,9 @@ import { prepare, type Action } from './actions.js'
 import { localModels, commandSchema, type Models } from './models.js'
 
 import { tables } from './schema.js'
-import { agentProgressType, type AgentProgressEvent, type AgentPreview } from '../../shared/agent-progress.js'
+import { agentProgressType, type AgentProgressEvent, type AgentPreview, type DiagnosticSink, type DiagnosticEntry } from '../../shared/agent-progress.js'
+
+import { report, errorDetail } from './diagnostics.js'
 
 function publicError(error: unknown) {
   const e = error as { code?: string; type?: string; status?: number; message?: string }
@@ -71,7 +73,8 @@ type Preview = { key: string; expires: number; actions: Selection[] }
 export function agentApi(
   db: DB,
   models: Models = localModels(),
-  secret = process.env.TRELLIS_AGENT_TOKEN
+  secret = process.env.TRELLIS_AGENT_TOKEN,
+  serviceDiagnostics?: () => DiagnosticEntry[]
 ) {
   const router = express.Router()
   const token = randomBytes(32).toString('base64url')
@@ -148,6 +151,21 @@ export function agentApi(
       const emit = (event: AgentProgressEvent) => {
         if (streaming && !signal.aborted && !res.destroyed) res.write(JSON.stringify(event) + '\n')
       }
+      const diagnostics = streaming && req.get('X-Trellis-Diagnostics') === '1'
+      let diagnosticSize = 0
+      const log: DiagnosticSink | undefined = diagnostics ? (entry) => {
+        const size = JSON.stringify(entry).length
+        if (diagnosticSize + size > 160000) {
+          if (diagnosticSize <= 160000) {
+            emit({ type: 'log', entry: { at: new Date().toISOString(), source: 'trellis', level: 'warn',
+              message: 'Достигнут лимит журнала; дальнейшие подробности сокращены.' } })
+          }
+          diagnosticSize = 160001
+          return
+        }
+        diagnosticSize += size
+        emit({ type: 'log', entry })
+      } : undefined
       try {
         const today = calendarDay()
         const audio = req.is('audio/wav')
@@ -157,13 +175,15 @@ export function agentApi(
           res.set('X-Accel-Buffering', 'no')
           res.flushHeaders()
         }
+        report(log, 'trellis', 'Разбор начат', 'Дата: ' + today + ' · ' + (audio ? 'голос' : 'текст'))
         if (audio) emit({ type: 'stage', stage: 'transcribing' })
-        const text = audio ? await models.transcribe(req.body, signal) : req.body?.text
+        const text = audio ? await models.transcribe(req.body, signal, log) : req.body?.text
         if (signal.aborted) return
         if (typeof text !== 'string' || !text.trim() || text.length > 5000)
           throw new Error('Введи до 5000 символов.')
+        report(log, audio ? 'whisper' : 'trellis', audio ? 'Распознанный текст' : 'Исходный текст', text)
         emit({ type: 'stage', stage: 'interpreting', ...(audio ? { text } : {}) })
-        const parsed = (await models.interpret(text, today, signal)) as { actions: unknown[] }
+        const parsed = (await models.interpret(text, today, signal, log)) as { actions: unknown[] }
         if (signal.aborted) return
         emit({ type: 'stage', stage: 'preparing' })
         if (
@@ -174,6 +194,7 @@ export function agentApi(
           Object.keys(parsed).length !== 1
         )
           throw new Error('Нужно от 1 до 24 действий. Попробуй переформулировать.')
+        report(log, 'trellis', 'Проверка команд модели', parsed.actions.length + ' действий')
         const source = req.get('Idempotency-Key')
         const identity =
           source !== undefined
@@ -216,6 +237,8 @@ export function agentApi(
           id, text, issues,
           actions: actions.map(({ position, action }) => ({ position, summary: action.summary }))
         }
+        report(log, 'trellis', 'Предпросмотр готов',
+          JSON.stringify({ actions: result.actions, issues: result.issues }, null, 2), issues.length ? 'warn' : 'info')
         if (streaming) {
           emit({ type: 'result', preview: result })
           res.end()
@@ -223,6 +246,10 @@ export function agentApi(
       } catch (error) {
         if (signal.aborted) return
         if (!streaming || !res.headersSent) throw error
+        report(log, 'trellis', 'Разбор завершился ошибкой', errorDetail(error), 'error')
+        if (log && serviceDiagnostics) {
+          for (const entry of serviceDiagnostics()) log(entry)
+        }
         emit({ type: 'error', error: publicError(error).error })
         res.end()
       } finally {

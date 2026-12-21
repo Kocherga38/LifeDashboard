@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { voiceFile } from './audio'
 
-import { agentProgressType, type AgentPreview, type AgentStage } from '../shared/agent-progress'
+import { agentProgressType, type AgentPreview, type AgentStage, type DiagnosticEntry } from '../shared/agent-progress'
 import { beginProgress, advanceProgress, finishProgress, readAgentPreview, type RunProgress, type Step } from './agent-progress'
+import { AgentDiagnostics } from './AgentDiagnostics'
 import { RecordingPanel, ProgressPanel, type CaptureState } from './AgentActivity'
 import { createVoiceAudioContext, startVoiceRecording, waveformBars } from './voice-recorder'
 import './agent.css'
@@ -20,6 +21,8 @@ export default function Agent() {
   const [capture, setCapture] = useState<CaptureState>()
   const [openingMic, setOpeningMic] = useState(false)
   const [progress, setProgress] = useState<RunProgress>()
+  const [diagnostics, setDiagnostics] = useState<DiagnosticEntry[]>([])
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const busyRef = useRef(false)
   const recorder = useRef<ReturnType<typeof startVoiceRecording> | null>(null)
   const pendingMeter = useRef<AudioContext | undefined>(undefined)
@@ -90,6 +93,16 @@ export default function Agent() {
       processing.current = controller
       const { signal } = controller
       setProgress(beginProgress(!!audio))
+      setDiagnostics([])
+      setDiagnosticsOpen(false)
+      const append = (entry: DiagnosticEntry) => {
+        if (mounted.current) setDiagnostics(previous => [...previous, entry].slice(-150))
+      }
+      const browserLog = (message: string, detail?: string, level: DiagnosticEntry['level'] = 'info') =>
+        append({ at: new Date().toISOString(), source: 'browser', level, message, detail })
+      const started = Date.now()
+      browserLog(audio ? 'Получено аудио' : 'Начат текстовый разбор',
+        audio ? (audio.type || 'неизвестный формат') + ' · ' + audio.size + ' байт' : text.length + ' символов')
       const advance = (stage: Step, transcript?: string) => {
         if (!mounted.current || signal.aborted) return
         setProgress(p => p ? advanceProgress(p, stage, transcript) : p)
@@ -97,8 +110,10 @@ export default function Agent() {
       }
       try {
         const body = audio ? await voiceFile(audio) : JSON.stringify({ text })
+        if (audio && body instanceof Blob) browserLog('Аудио преобразовано в WAV', body.size + ' байт')
         signal.throwIfAborted()
         advance('sending')
+        browserLog('Подключение к локальному Trellis')
         const authorization = await getToken()
         signal.throwIfAborted()
         const response = await fetch('/api/agent/preview', {
@@ -106,21 +121,28 @@ export default function Agent() {
           headers: {
             Authorization: 'Bearer ' + authorization,
             Accept: agentProgressType,
+            'X-Trellis-Diagnostics': '1',
             'Content-Type': audio ? 'audio/wav' : 'application/json'
           },
           body,
           signal
         })
-        const result = await readAgentPreview(response, (stage: AgentStage, transcript) => advance(stage, transcript))
+        browserLog('Trellis: HTTP ' + response.status, undefined, response.ok ? 'info' : 'error')
+        const result = await readAgentPreview(response, (stage: AgentStage, transcript) => advance(stage, transcript), append)
         signal.throwIfAborted()
         if (!mounted.current) return
         setPreview(result)
         setText(result.text)
         setSelected(result.actions.map((a) => a.position))
+        browserLog('Результат получен', 'Всего: ' + ((Date.now() - started) / 1000).toFixed(2) + ' с')
+        if (result.issues.length) setDiagnosticsOpen(true)
         setProgress(p => p ? finishProgress(p, 'done') : p)
       } catch (error) {
         if (!mounted.current) return
         const outcome = signal.aborted ? 'cancelled' : 'error'
+        browserLog(signal.aborted ? 'Разбор отменён' : 'Разбор прерван',
+          error instanceof Error ? error.name + ': ' + error.message : String(error), signal.aborted ? 'warn' : 'error')
+        if (!signal.aborted) setDiagnosticsOpen(true)
         setProgress(p => p ? finishProgress(p, outcome) : p)
         if (!signal.aborted) throw error
       } finally {
@@ -263,7 +285,7 @@ export default function Agent() {
         </label>
         <small>
           Нужна локальная модель, для голоса также Whisper. Аудио и текст запроса Trellis не
-          сохраняет в базе. Подтверждённые записи попадают в историю и резервную копию.
+          сохраняет в базе. Журнал разбора временно хранится в памяти. Подтверждённые записи попадают в историю и резервную копию.
         </small>
         {busy && !openingMic && !progress && <p role="status">Выполняю действие…</p>}
         {error && (
@@ -271,6 +293,9 @@ export default function Agent() {
             {error}
           </p>
         )}
+        {!!diagnostics.length && <AgentDiagnostics entries={diagnostics} open={diagnosticsOpen}
+          onOpenChange={setDiagnosticsOpen} onClear={() => { setDiagnostics([]); setDiagnosticsOpen(false) }}
+          busy={busy} />}
         {notice && (
           <p className="positive" role="status" style={{ whiteSpace: 'pre-line' }}>
             {notice}
