@@ -1,3 +1,4 @@
+import { debtApi } from './debts.js'
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import { randomUUID } from 'node:crypto'
@@ -159,6 +160,7 @@ export function createApi(db: DB) {
   })
   app.use(express.json({ limit: '2mb' }))
   app.use(createActivityApi(db))
+  app.use('/api/debts', debtApi(db))
   app.use(createHouseholdApi(db))
   app.get('/api/operation-categories', async (_req, res) => {
     res.json((await db.query(`SELECT id,name,type FROM operation_categories ORDER BY type,name,id`)).rows)

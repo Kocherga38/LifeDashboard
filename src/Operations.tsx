@@ -1,3 +1,5 @@
+import Debts from './Debts'
+import type { Debt } from '../shared/debts'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { buildFinancialForecast } from './financeForecast'
@@ -107,6 +109,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 export default function Operations() {
+  const [debts, setDebts] = useState<Debt[]>([])
   const [operations, setOperations] = useState<Operation[]>([])
   const [templates, setTemplates] = useState<OperationTemplate[]>([])
   const [customCategories, setCustomCategories] = useState<OperationCategory[]>([])
@@ -152,13 +155,15 @@ export default function Operations() {
 
     async function load() {
       try {
-        const [data, savedTemplates, savedCategories] = await Promise.all([
+        const [data, savedTemplates, savedCategories, loans] = await Promise.all([
           request<Operation[]>('/api/expenses', { signal: controller.signal }),
           request<OperationTemplate[]>('/api/templates', { signal: controller.signal }),
-          request<OperationCategory[]>('/api/operation-categories', { signal: controller.signal })
+          request<OperationCategory[]>('/api/operation-categories', { signal: controller.signal }),
+          request<Debt[]>('/api/debts', { signal: controller.signal })
         ])
 
         if (!controller.signal.aborted) {
+          setDebts(loans)
           setOperations(data)
           setTemplates(savedTemplates)
           setCustomCategories(savedCategories)
@@ -211,7 +216,7 @@ export default function Operations() {
   const balance = (Math.round(incomeTotal * 100) - Math.round(expenseTotal * 100)) / 100
 
   const currentDate = today()
-  const currentBalance = bookBalance(operations, currentDate)
+  const currentBalance = bookBalance(operations, currentDate, debts)
   const forecastEnd = addDays(currentDate, 30)
   const forecast = buildFinancialForecast(templates, currentBalance, currentDate, forecastEnd)
   const forecastWindow = `Следующие 30 дней · до ${dateLabel(forecastEnd)}`
@@ -249,7 +254,7 @@ export default function Operations() {
     if (disabled) return
     setStatementError('')
     try {
-      const statement = buildOperationStatement(operations, statementFrom, statementTo)
+      const statement = buildOperationStatement(operations, statementFrom, statementTo, new Date(), debts)
       await request('/api/activity', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'export', format: 'txt', from: statementFrom, to: statementTo })
@@ -634,6 +639,7 @@ export default function Operations() {
         </article>
       </section>
 
+      {loaded && <Debts debts={debts} onChange={setDebts} />}
       <section className="forecast-section" aria-labelledby="forecast-title">
         <div className="forecast-heading">
           <h2 id="forecast-title">Обязательства и прогноз</h2>
@@ -696,7 +702,7 @@ export default function Operations() {
         </div>
         <p className="forecast-note">
           Прогноз — от остатка по всей истории на следующие 30 дней, с учётом регулярных
-          доходов и обязательств. Поиск и выбранный период на него не влияют.
+          доходов и обязательств. Будущие погашения займов в прогноз не включены. Поиск и выбранный период на него не влияют.
           Для совпадения с реальными деньгами учти все операции и начальный остаток.
         </p>
       </section>

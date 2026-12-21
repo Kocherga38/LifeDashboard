@@ -1,3 +1,4 @@
+import { principalFlows, type Debt } from '../shared/debts'
 export type StatementOperation = {
   id: string
   title: string
@@ -23,7 +24,8 @@ export function buildOperationStatement(
   operations: StatementOperation[],
   from = '',
   to = '',
-  generatedAt = new Date()
+  generatedAt = new Date(),
+  debts: Debt[] = []
 ) {
   if ((from && !validDate(from)) || (to && !validDate(to)) || (from && to && from > to)) {
     throw new Error('Выбери корректные даты: начало периода не позже конца.')
@@ -66,6 +68,13 @@ export function buildOperationStatement(
     )
   })
   if (!selected.length) lines.push('В выбранном периоде операций нет.')
+  const flows = principalFlows(debts).filter(p=>(!from||p.date>=from)&&(!to||p.date<=to))
+    .sort((a,b)=>a.date.localeCompare(b.date))
+  if (flows.length) {
+    lines.push('ЗАЙМЫ · отдельно от доходов и расходов')
+    for (const p of flows) lines.push(
+      `${dateLabel(p.date)} | ${p.description} | ${p.person} | ${p.delta>0?'+':''}${(p.delta/100).toFixed(2)} ${p.currency} | ${p.note} | ID ${p.id} | Заём ${p.debtId}`)
+  }
   return {
     text: lines.join('\n'),
     filename: `trellis-statement_${from || 'start'}_${to || 'end'}.txt`,

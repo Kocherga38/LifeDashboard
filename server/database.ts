@@ -1,3 +1,4 @@
+import { migrateDebts } from './debts.js'
 import pg from 'pg'
 import { userInfo } from 'node:os'
 import { installActivityLog } from './activity-log.js'
@@ -234,6 +235,7 @@ export async function migrate(db: DB) {
     await client.query(`CREATE TABLE IF NOT EXISTS speaking_sessions(id UUID PRIMARY KEY,session_date DATE NOT NULL,minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 600),partner VARCHAR(120) NOT NULL DEFAULT '',phrases TEXT NOT NULL DEFAULT '',note TEXT NOT NULL DEFAULT '',created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
     await client.query(`CREATE TABLE IF NOT EXISTS weekly_reflections(week_start DATE PRIMARY KEY,wins TEXT NOT NULL DEFAULT '',friction TEXT NOT NULL DEFAULT '',next_step TEXT NOT NULL DEFAULT '')`)
     await migrateHousehold(client)
+    await migrateDebts(client)
     await installActivityLog(client)
     await client.query('COMMIT')
   } catch (e) {
