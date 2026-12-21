@@ -1,0 +1,139 @@
+.feature-panel {
+  padding: clamp(16px, 2vw, 28px);
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.feature-panel :is(h2, h3, p) {
+  margin: 0;
+}
+.feature-panel details,
+.feature-panel form {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.feature-panel summary {
+  cursor: pointer;
+  line-height: 1.55;
+}
+.feature-panel details[open] > summary {
+  margin-bottom: 14px;
+}
+.feature-panel form,
+.feature-panel label {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.feature-panel :is(input, textarea, select) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.feature-panel .feature-row > input {
+  max-width: 240px;
+}
+.feature-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.feature-panel .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.feature-panel small {
+  line-height: 1.55;
+}
+.feature-panel b {
+  font-variant-numeric: tabular-nums;
+}
+.feature-panel .nutrient-line {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 0.8fr;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  margin: 7px 0;
+}
+.nutrient-line small,
+.nutrient-line progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--lime);
+  font-weight: 400;
+}
+.nutrient-line span {
+  min-width: 0;
+}
+.feature-panel .nutrient-line[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.nutrient-edit,
+.intake-history .feature-row {
+  margin: 8px 0;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+.intake-history {
+  max-height: 340px;
+  overflow: auto;
+}
+.feature-panel a {
+  color: var(--lime);
+}
+.composition-details {
+  margin: 16px 0;
+}
+.composition-details summary {
+  cursor: pointer;
+}
+.composition-details .feature-grid {
+  margin: 12px 0;
+}
+.feature-panel .agent-choice {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.feature-panel .agent-choice input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--lime);
+}
+@media (max-width: 520px) {
+  .feature-panel .nutrient-line {
+    grid-template-columns: 1fr 1fr;
+  }
+  .nutrient-line span:last-child {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .nutrient-line progress {
+    flex: 1;
+    min-width: 0;
+  }
+  .nutrient-edit span:empty {
+    display: none;
+  }
+}

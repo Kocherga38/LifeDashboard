@@ -1,7 +1,7 @@
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
 import { randomUUID } from 'node:crypto'
-import type { DB } from './database.js'
+import type { DB, Queryable } from './database.js'
 import { validDate } from '../shared/journals.js'
 import { expandEvents, validateEventRecurrence } from '../shared/events.js'
 import type { CalendarEvent } from '../shared/events.js'
@@ -50,6 +50,14 @@ const columns = {
 }
 const dateColumn = { events: 'event_date', 'planned-shifts': 'shift_date', 'meal-notes': 'entry_date', 'speaking-sessions': 'session_date' }
 
+export async function insertPlan(db:Queryable, kind:Kind, raw:Record<string,unknown>){
+  const table=tables[kind],names=columns[kind],selection=fields[kind]
+  const values = input(kind, raw)
+  const args = values.map((_, i) => `$${i + 2}${i === 0 ? '::date' : ''}`).join(',')
+  const row = (await db.query(`INSERT INTO ${table}(id,${names}) VALUES($1,${args}) RETURNING ${selection}`, [randomUUID(), ...values])).rows[0]
+  return row
+}
+
 export function createPlanningApi(db: DB) {
   const app = express()
   app.use((req, res, next) => {
@@ -77,9 +85,7 @@ export function createPlanningApi(db: DB) {
       res.json((await db.query(`SELECT ${selection} FROM ${table} ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY ${dateColumn[kind]} DESC,created_at DESC,id`, values)).rows)
     })
     app.post(`/api/${kind}`, async (req, res) => {
-      const values = input(kind, req.body)
-      const args = values.map((_, i) => `$${i + 2}${i === 0 ? '::date' : ''}`).join(',')
-      const row = (await db.query(`INSERT INTO ${table}(id,${names}) VALUES($1,${args}) RETURNING ${selection}`, [randomUUID(), ...values])).rows[0]
+      const row = await insertPlan(db,kind,req.body)
       res.status(201).json(row)
     })
     app.put(`/api/${kind}/:id`, async (req, res) => {
@@ -186,9 +192,16 @@ export function createPlanningApi(db: DB) {
     res.json(value)
   })
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    console.error(error.message)
+    if (error.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Слишком большой запрос. Уменьши вложения или проверь лимит сервера.' })
+      return
+    }
+    if (error.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Некорректный JSON.' })
+      return
+    }
     const known = !error.code && !error.syscall
-    res.status(error.type === 'entity.parse.failed' ? 400 : known ? 400 : 503).json({ error: known ? error.message : 'Не удалось выполнить запрос. Проверь PostgreSQL и повтори.' })
+    res.status(known ? 400 : 503).json({ error: known ? error.message : 'Не удалось выполнить запрос. Проверь PostgreSQL и повтори.' })
   }
   app.use(errors)
   return app

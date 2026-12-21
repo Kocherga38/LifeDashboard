@@ -21,10 +21,12 @@ test('Миграции, API, выгрузка и сохранение после
   )
   await db.query(`CREATE TABLE import_batches(hash TEXT PRIMARY KEY)`)
   await db.query(`CREATE TABLE imported_rows(source TEXT PRIMARY KEY)`)
+  await db.query("INSERT INTO import_batches VALUES('kept')")
+  await db.query("INSERT INTO imported_rows VALUES('kept')")
   await migrate(db)
   await migrate(db)
-  assert.equal((await db.query(`SELECT to_regclass('import_batches') AS name`)).rows[0].name, null)
-  assert.equal((await db.query(`SELECT to_regclass('imported_rows') AS name`)).rows[0].name, null)
+  assert.equal((await db.query(`SELECT hash AS name FROM import_batches`)).rows[0].name, 'kept')
+  assert.equal((await db.query(`SELECT source AS name FROM imported_rows`)).rows[0].name, 'kept')
   const server = createApi(db).listen(0, '127.0.0.1')
   await new Promise<void>((r) => server.once('listening', r))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -224,6 +226,9 @@ test('Миграции, API, выгрузка и сохранение после
     const reversedSidebar = [...defaultSidebar.body.order].reverse()
     assert.deepEqual((await request('/api/sidebar-order', 'PUT', { order: reversedSidebar })).body.order, reversedSidebar)
     assert.deepEqual((await request('/api/sidebar-order')).body.order, reversedSidebar)
+    const extended = ['agent','private',...reversedSidebar]
+    assert.equal((await request('/api/sidebar-order','PUT',{order:extended})).status,200)
+    assert.deepEqual((await request('/api/sidebar-order')).body.order,extended)
     assert.equal((await request('/api/sidebar-order', 'PUT', { order: ['today', 'today'] })).status, 400)
     assert.equal((await request('/api/budgets?month=2026-09')).body[0].amount, 500)
     const foreign = await fetch(url + '/api/expenses', {

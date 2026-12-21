@@ -1,16 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, today } from './api'
 import './planning.css'
-type Note = { id: string; date: string; meal: string; description: string }
-export default function MealNotes({ month }: { month: string }) {
-  const [items, setItems] = useState<Note[]>([])
+export type Note = { id: string; date: string; meal: string; description: string }
+export default function MealNotes({ month, items, setItems }: { month: string; items: Note[]; setItems: (items: Note[]) => void }) {
   const [form, setForm] = useState({ date: today(), meal: '', description: '' })
   const [editId, setEditId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const load = () => api<Note[]>('/api/meal-notes').then(setItems)
-  useEffect(() => { void load().catch((e) => setError(e.message)) }, [])
   async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('')
     try { await api(editId ? `/api/meal-notes/${editId}` : '/api/meal-notes', { method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) }); setForm({ date: today(), meal: '', description: '' }); setEditId(null); await load() }

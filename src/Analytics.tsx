@@ -1,3 +1,4 @@
+import type { Debt } from '../shared/debts'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { defaultOperationCategories } from '../shared/operationCategories'
@@ -99,6 +100,7 @@ const tooltipStyle = {
 
 export default function Analytics() {
   const [month, setMonth] = useState(currentMonth)
+  const [debts, setDebts] = useState<Debt[]>([])
   const [operations, setOperations] = useState<Operation[]>([])
   const [budgets, setBudgets] = useState<Budget[]>([])
   const [customCategories, setCustomCategories] = useState<{ name: string; type: string }[]>([])
@@ -124,7 +126,7 @@ export default function Analytics() {
 
     async function load() {
       try {
-        const [operationData, budgetData, categoryData] = await Promise.all([
+        const [operationData, budgetData, categoryData, loans] = await Promise.all([
           api<Operation[]>('/api/expenses', {
             signal: controller.signal
           }),
@@ -133,10 +135,12 @@ export default function Analytics() {
           }),
           api<{ name: string; type: string }[]>('/api/operation-categories', {
             signal: controller.signal
-          })
+          }),
+          api<Debt[]>('/api/debts', { signal: controller.signal })
         ])
 
         if (!controller.signal.aborted) {
+          setDebts(loans)
           setOperations(operationData)
           setBudgets(budgetData)
           setCustomCategories(categoryData)
@@ -165,7 +169,7 @@ export default function Analytics() {
   const expenseTotal = total(expenses)
   const incomeTotal = total(incomes)
   const balance = (Math.round(incomeTotal * 100) - Math.round(expenseTotal * 100)) / 100
-  const currentBalance = bookBalance(operations, today())
+  const currentBalance = bookBalance(operations, today(), debts)
 
   const categoryData = Array.from(new Set(expenses.map((item) => item.category)))
     .map((name) => ({

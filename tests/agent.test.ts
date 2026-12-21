@@ -1,0 +1,248 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import express from 'express'
+import { randomBytes } from 'node:crypto'
+import { testDatabase } from './db.js'
+import { migrate } from '../server/database.js'
+import { agentApi } from '../server/agent/api.js'
+import { localModels } from '../server/agent/models.js'
+import { prepare } from '../server/agent/actions.js'
+import { wav } from '../src/audio.js'
+import { exportData } from '../server/activity-log.js'
+
+const weight = { kind: 'weight', date: 'today', value: 73400, unit: 'g' }
+const expense = {
+  kind: 'expense',
+  date: 'today',
+  title: 'Магазин',
+  category: 'Продукты',
+  amount: 600,
+  currency: 'RUB'
+}
+const debt = {
+  kind: 'debt',
+  date: 'today',
+  direction: 'borrow',
+  person: 'Тест',
+  currency: 'EUR',
+  amount: 123.45
+}
+const actions = [
+  weight,
+  { kind: 'sleep', date: 'today', start: '01:30', end: '09:00' },
+  { kind: 'meal', name: 'Каша с рыбой', meal: 'Завтрак', date: 'today' },
+  { kind: 'meal', name: 'Рис с рыбой', meal: 'Обед', date: 'today' },
+  expense,
+  { ...expense, title: 'Билет', category: 'Транспорт', amount: 150 },
+  debt,
+  { kind: 'meal', name: 'Гречка, варёная', meal: 'Ужин', date: 'today', grams: 200 },
+  { kind: 'clarify', question: 'Уточни массу.' },
+  { ...expense, currency: 'USD' },
+  { kind: 'delete' },
+  { ...weight, sql: 'invalid' }
+]
+test('Strict command types, overnight sleep, validation of currency and relative dates', async () => {
+  const db = await testDatabase()
+  try {
+    const today = '2024-03-01'
+    assert.match(
+      (await prepare(db, { kind: 'sleep', date: 'yesterday', start: '23:00', end: '07:30' }, today))
+        .summary,
+      /2024-02-28 23:00 — 2024-02-29 07:30/
+    )
+    assert.match((await prepare(db, weight, today)).summary, /73.4/)
+    for (const invalid of [
+      { ...weight, unit: 'liters' },
+      { ...weight, date: '2024-02-30' },
+      { ...weight, value: 1e10 },
+      { ...expense, currency: 'USD' },
+      { ...expense, amount: 0.123 },
+      { ...expense, amount: '1' },
+      { ...debt, person: '' },
+      { ...weight, table: 'expenses' },
+      null,
+      [],
+      { kind: 'sleep', start: '25:00', end: '09:00', date: 'today' }
+    ])
+      await assert.rejects(prepare(db, invalid, today))
+  } finally {
+    await db.end()
+  }
+})
+async function apiServer(app: express.Express) {
+  const server = app.listen(0, '127.0.0.1')
+  await new Promise<void>((resolve) => server.once('listening', resolve))
+  return {
+    url: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+    close: () => server.close()
+  }
+}
+test('Loopback model HTTP adapters: multipart WAV, structured outputs, alternative API, no redirects', async (t) => {
+  const fake = express()
+  let audio = '',
+    schema = false
+  fake.post('/inference', express.raw({ type: () => true }), (req, res) => {
+    audio = req.body.toString('latin1')
+    res.json({ text: 'тест' })
+  })
+  fake.use(express.json())
+  fake.post('/api/chat', (req, res) => {
+    schema = req.body.format.properties.actions.items.oneOf.length === 8
+    res.json({ message: { content: JSON.stringify({ actions: [weight] }) } })
+  })
+  fake.post('/v1/chat/completions', (req, res) =>
+    res.json({ choices: [{ message: { content: JSON.stringify({ actions: [expense] }) } }] })
+  )
+  const { url, close } = await apiServer(fake)
+  t.after(() => {
+    close()
+  })
+  const redirect = await apiServer(
+    express().post('/inference', (_, res) => res.redirect(307, url + '/inference'))
+  )
+  t.after(() => {
+    redirect.close()
+  })
+  await assert.rejects(
+    localModels({ TRELLIS_WHISPER_URL: redirect.url }).transcribe(Buffer.from('test'))
+  )
+  const env = { TRELLIS_LLM_URL: url, TRELLIS_WHISPER_URL: url }
+  const models = localModels(env)
+  assert.equal(
+    await models.transcribe(Buffer.from(await wav(new Float32Array(20)).arrayBuffer())),
+    'тест'
+  )
+  assert.match(audio, /name="file"; filename="voice.wav"/)
+  assert.match(audio, /RIFF/)
+  assert.deepEqual(await models.interpret('тест', '2024-03-01'), { actions: [weight] })
+  assert.ok(schema)
+  assert.deepEqual(
+    await localModels({ ...env, TRELLIS_LLM_API: 'openai' }).interpret('тест', '2024-03-01'),
+    { actions: [expense] }
+  )
+  for (const endpoint of [
+    'https://example.com',
+    'http://localhost:3000',
+    'http://user@127.0.0.1:8080',
+    'http://127.0.0.1:8080/a'
+  ])
+    await assert.rejects(localModels({ TRELLIS_LLM_URL: endpoint }).interpret('тест', '2024-03-01'))
+})
+test('Voice preview, explicit confirmation, atomic writes, duplicate protection and guarded undo', async (t) => {
+  const db = await testDatabase()
+  await migrate(db)
+  const secret = randomBytes(32).toString('hex')
+  const transcript = 'Приватная тестовая фраза'
+  let proposed = actions
+  const app = express().use(
+    '/api/agent',
+    agentApi(
+      db,
+      {
+        transcribe: async () => transcript,
+        interpret: async () => ({ actions: proposed })
+      },
+      secret
+    )
+  )
+  const { url, close } = await apiServer(app)
+  t.after(async () => {
+    close()
+    await db.end()
+  })
+  const base = url + '/api/agent/'
+  async function send(path: string, body?: unknown, status = 200) {
+    const audio = body instanceof Blob
+    const response = await fetch(base + path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + secret,
+        'Content-Type': audio ? 'audio/wav' : 'application/json'
+      },
+      body: audio ? body : JSON.stringify(body)
+    })
+    const data = response.status === 204 ? null : await response.json()
+    assert.equal(response.status, status, JSON.stringify(data))
+    return data
+  }
+  assert.equal((await fetch(base + 'history')).status, 401)
+  assert.equal(
+    (
+      await fetch(base + 'session', {
+        method: 'POST',
+        headers: { Origin: 'https://example.com', 'X-Trellis-Agent': 'browser' }
+      })
+    ).status,
+    403
+  )
+  assert.equal(
+    (
+      await fetch(base + 'session', {
+        method: 'POST',
+        headers: { Origin: url, 'X-Trellis-Agent': 'browser' }
+      })
+    ).status,
+    200
+  )
+  await send('preview', new Blob(['junk']), 400)
+  const cancelled = await send('preview', { text: 'Не сохранять' })
+  assert.equal(
+    (
+      await fetch(base + 'preview/' + cancelled.id, {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + secret }
+      })
+    ).status,
+    204
+  )
+  await send('confirm', { id: cancelled.id, confirmed: true, positions: [0] }, 400)
+  const preview = await send('preview', wav(new Float32Array(800)))
+  assert.equal(preview.text, transcript)
+  assert.equal(preview.issues.length, 4)
+  assert.equal(preview.actions.length, 8)
+  const duplicate = await send('preview', { text: transcript })
+  const payload = { id: preview.id, positions: [0, 1, 2, 3, 4, 5, 6, 7], confirmed: true }
+  await send('confirm', { ...payload, confirmed: false }, 400)
+  await send('confirm', { ...payload, positions: [0, 8] }, 400)
+  assert.deepEqual(await send('history'), [])
+  assert.equal((await db.query('SELECT * FROM expenses')).rows.length, 0)
+  await db.query(`CREATE FUNCTION refuse_agent_test() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'injected database error'; END; $$ LANGUAGE plpgsql`)
+  await db.query(
+    'CREATE TRIGGER refuse_agent BEFORE INSERT ON debts FOR EACH ROW EXECUTE FUNCTION refuse_agent_test()'
+  )
+  await send('confirm', payload, 503)
+  assert.deepEqual(await send('history'), [])
+  assert.equal((await db.query('SELECT * FROM expenses')).rows.length, 0)
+  assert.equal((await db.query('SELECT * FROM journal_entries')).rows.length, 0)
+  await db.query('DROP TRIGGER refuse_agent ON debts')
+  const saved = await send('confirm', payload, 201)
+  await send('confirm', payload, 400)
+  await send('confirm', { ...payload, id: duplicate.id }, 409)
+  assert.equal((await send('preview', { text: transcript })).actions.length, 0)
+  const backup = (await exportData(db)) as any
+  assert.ok(!JSON.stringify(backup).includes(transcript))
+  assert.equal(backup.expenses.length, 2)
+  assert.equal(
+    backup.expenses.reduce((s: number, r: any) => s + Number(r.amount), 0),
+    750
+  )
+  assert.equal(backup.meal_notes.length, 2)
+  assert.equal(backup.sleep_entries.length, 1)
+  assert.equal(backup.journal_entries.find((r: any) => r.kind === 'weights').data.weight, 73.4)
+  assert.equal(backup.journal_entries.find((r: any) => r.kind === 'meals').data.kcal, 92)
+  assert.equal(backup.agent_actions.length, 8)
+  await migrate(db)
+  await db.query('UPDATE expenses SET amount=601 WHERE id=$1', [saved[4].record])
+  await send(saved[4].id + '/undo', { confirmed: true }, 400)
+  await send(saved[5].id + '/undo', { confirmed: true }, 204)
+  await send(saved[5].id + '/undo', { confirmed: true }, 400)
+  proposed = [{ ...debt, kind: 'repay', amount: 50 }]
+  const repay = await send('preview', { text: 'Вернул часть' })
+  const [payment] = await send('confirm', { id: repay.id, confirmed: true, positions: [0] }, 201)
+  await send(saved[6].id + '/undo', { confirmed: true }, 400)
+  await send(payment.id + '/undo', { confirmed: true }, 204)
+  await send(saved[6].id + '/undo', { confirmed: true }, 204)
+  assert.equal((await db.query('SELECT * FROM debts')).rows.length, 0)
+  assert.equal((await send('history')).filter((h: any) => h.undone_at).length, 3)
+})
