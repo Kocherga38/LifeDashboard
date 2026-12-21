@@ -16,6 +16,7 @@ export default function Debts({
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [closed, setClosed] = useState(false)
   const [search, setSearch] = useState('')
@@ -27,6 +28,7 @@ export default function Debts({
   )
   function edit(item: Draft) {
     setError('')
+    setNotice('')
     setDraft(item)
     requestAnimationFrame(() =>
       document.querySelector('#debt-form')?.scrollIntoView({ block: 'center' })
@@ -50,6 +52,7 @@ export default function Debts({
       (payment ? '/' + payment.id : '')
     setBusy(true)
     setError('')
+    setNotice('')
     let saved = false
     try {
       await api(path, {
@@ -61,7 +64,16 @@ export default function Debts({
       })
       saved = true
       setDraft(null)
-      onChange(await api('/api/debts'))
+      const latest = await api<Debt[]>('/api/debts')
+      onChange(latest)
+      const current = latest.find((d) => d.id === debt?.id)
+      setNotice(
+        !form
+          ? 'Операция удалена.'
+          : pay && current && !debtState(current, today()).left
+            ? 'Долг погашен. История доступна в закрытых.'
+            : 'Сохранено.'
+      )
     } catch (e) {
       setError(
         saved ? 'Изменения записаны. Обнови страницу для сверки остатка.' : (e as Error).message
@@ -95,6 +107,11 @@ export default function Debts({
         <p className="muted">Открытых долгов нет.</p>
       )}
       <small>В остатке учитываются займы в рублях. Доходы и расходы считаются отдельно.</small>
+      {notice && (
+        <p role="status" className="positive">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="message error">
           {error}
@@ -207,7 +224,8 @@ export default function Debts({
                 </summary>
                 <p>
                   {item.date} · {item.direction === 'borrow' ? 'Получено' : 'Выдано'}{' '}
-                  {show(item.amount)} · {item.note}
+                  {show(item.amount)}
+                  {item.note && ' · ' + item.note}
                 </p>
                 <div className="form-actions">
                   {!!left && (
@@ -237,7 +255,8 @@ export default function Debts({
                   return (
                     <div className="feature-row" key={payment.id}>
                       <span>
-                        {payment.date} · Возврат {show(payment.amount)} · {payment.note}
+                        {payment.date} · Возврат {show(payment.amount)}
+                        {payment.note && ' · ' + payment.note}
                       </span>
                       <div className="form-actions">
                         <button

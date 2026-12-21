@@ -158,6 +158,7 @@ export function analyze(
     target,
     ul,
     basis: custom ? 'Личный' : target ? m.basis : undefined,
+    total: observed.length ? total : null,
     observed: observed.length,
     complete,
     average: observed.length ? total / observed.length : null,

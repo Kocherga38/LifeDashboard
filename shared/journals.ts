@@ -28,7 +28,8 @@ export const manualMealFields: Field[] = [
   date,
   { key: 'meal', label: 'Приём пищи', options: ['Завтрак', 'Обед', 'Ужин', 'Перекус'] },
   { key: 'name', label: 'Название блюда' },
-  ...nutrients.slice(0, 4).map((key, i) => ({
+  ...nutrients.map((key, i) => ({
+    optional: key === 'fiber',
     key,
     label: nutrientLabels[i],
     type: 'number' as const,
@@ -176,13 +177,12 @@ export function validateEntry(kind: Kind, raw: unknown): Record<string, unknown>
       throw new Error(`Выбери значение «${field.label}».`)
     output[field.key] = typeof value === 'string' ? value.trim() : value
   }
-  if (!manualMeal && (kind === 'products' || kind === 'meals')) {
+  if (kind === 'products' || kind === 'meals') {
     Object.assign(output, validateComposition(input))
   }
   if (manualMeal) {
     output.mode = 'manual'
     output.grams = null
-    output.fiber = null
     output.time = ''
   }
   if (kind === 'measurements') {

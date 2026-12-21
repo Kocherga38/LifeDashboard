@@ -29,6 +29,7 @@ test('Rolling dates span leap day, daily UL remains visible below the average ta
   ])
   const result = analyze(rows, date, vitamin, prefs)
   assert.equal(result.average, 37)
+  assert.equal(result.total, 111)
   assert.equal(result.complete, true)
   assert.equal(result.high.length, 1)
   assert.equal(result.high[0].date, '2024-02-29')
@@ -105,4 +106,22 @@ test('Templates preserve composition snapshots and user preferences survive migr
   assert.equal(item.source, 'Этикетка')
   assert.equal(item.kcal, null)
   assert.ok(rows.some((x: any) => x.source.includes('170685')))
+})
+
+test('Whole-dish fibre and micros do not get scaled by portion weight', () => {
+  const entry = validateEntry('meals', {
+    date,
+    name: 'Блюдо',
+    meal: 'Ужин',
+    mode: 'manual',
+    kcal: 120,
+    protein: 7,
+    fat: 3,
+    carbs: 15,
+    fiber: 2.5,
+    fe: 1.2
+  })
+  assert.equal(portion(entry, 'fiber'), 2.5)
+  assert.equal(portion(entry, 'fe'), 1.2)
+  assert.equal(portion(entry, 'd'), null)
 })

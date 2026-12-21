@@ -118,3 +118,22 @@
   flex-shrink: 0;
   accent-color: var(--lime);
 }
+@media (max-width: 520px) {
+  .feature-panel .nutrient-line {
+    grid-template-columns: 1fr 1fr;
+  }
+  .nutrient-line span:last-child {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    white-space: nowrap;
+  }
+  .nutrient-line progress {
+    flex: 1;
+    min-width: 0;
+  }
+  .nutrient-edit span:empty {
+    display: none;
+  }
+}

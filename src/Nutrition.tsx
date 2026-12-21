@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, memo } from 'react'
 import {
   analyze,
   dailyIndex,
@@ -19,7 +19,7 @@ type Props = {
   goals: Record<string, number>
   day: string
 }
-export default function Nutrition({ rows, notes, goals, day }: Props) {
+function Nutrition({ rows, notes, goals, day }: Props) {
   const [settings, setSettings] = useState<Preferences>()
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -182,13 +182,13 @@ export default function Nutrition({ rows, notes, goals, day }: Props) {
       <details>
         <summary>
           Чек-лист ·{' '}
-          {results.filter((r) => r.complete && r.percent !== null && r.percent >= 100).length}{' '}
-          достигнуто при заполненных записях · {results.filter((r) => r.average === null).length}{' '}
-          без данных
+          {results.filter((r) => r.complete && r.percent !== null && r.percent >= 100).length} целей
+          достигнуто по полным данным · {results.filter((r) => r.average === null).length} без
+          данных
         </summary>
         <small>
-          Среднее по дням с известными значениями. Знак ≥ указывает на неполную сумму за период. Дни
-          без записей в среднее не входят. Нажми на строку для истории.
+          Среднее учитывает дни с известными значениями. Процент показывает долю цели за весь
+          период. При пропусках видна только нижняя граница (≥). Нажми на строку для истории.
         </small>
         {results.map((r) => (
           <button
@@ -198,7 +198,11 @@ export default function Nutrition({ rows, notes, goals, day }: Props) {
             aria-pressed={selected === r.m.key}
             onClick={() => {
               select(r.m.key)
-              document.getElementById('intake-history')?.scrollIntoView({ block: 'center' })
+              const history = document.querySelector<HTMLDetailsElement>('#intake-history')
+              if (history) {
+                history.open = true
+                requestAnimationFrame(() => history.scrollIntoView({ block: 'center' }))
+              }
             }}
           >
             <span>
@@ -217,13 +221,15 @@ export default function Nutrition({ rows, notes, goals, day }: Props) {
             <span>
               {r.percent === null
                 ? '—'
-                : (r.complete ? (r.percent >= 100 ? '✓ ' : '') : '≥ ') + fmt(r.percent) + '%'}
+                : (r.complete ? (r.percent >= 100 ? '✓ ' : '') : '≥ ') +
+                  r.percent.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) +
+                  '%'}
               {r.percent !== null && <progress value={Math.min(100, r.percent)} max="100" />}
             </span>
           </button>
         ))}
       </details>
-      <details id="intake-history" key={selected} open={selected !== 'kcal'}>
+      <details id="intake-history">
         <summary>
           Динамика · {current.m.label} · {current.history[0].date} — {day}
         </summary>
@@ -239,6 +245,9 @@ export default function Nutrition({ rows, notes, goals, day }: Props) {
           ))}
         </select>
         <p>
+          За окно · {fmt(current.total)} {current.m.unit}{' '}
+          {current.target ? 'из ' + fmt(current.target * current.history.length) : ''}
+          <br />
           Среднее по известным дням · {fmt(current.average)} {current.m.unit} · предыдущее окно{' '}
           {fmt(previous.average)} ({previous.observed} дн.)
         </p>
@@ -262,3 +271,5 @@ export default function Nutrition({ rows, notes, goals, day }: Props) {
     </section>
   )
 }
+
+export default memo(Nutrition)
