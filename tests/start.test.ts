@@ -107,3 +107,29 @@ test('phone URLs use external IPv4 addresses, the actual port and no duplicates'
   } as ReturnType<typeof import('node:os').networkInterfaces>), ['http://192.168.1.133:5181'])
   assert.deepEqual(lanUrls(5180,{}),[])
 })
+
+test('Model startup hooks execute only for a new Trellis instance and cleanup is shared', async () => {
+  const probe = createServer()
+  probe.listen(0, '127.0.0.1')
+  await new Promise<void>((resolve) => probe.once('listening', resolve))
+  const port = (probe.address() as { port: number }).port
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  const query: DB['query'] = async () => ({ rows: [] })
+  let starts = 0, stops = 0, closed = 0
+  const db = { query, connect: async () => ({ query, release() {} }), end: async () => { closed++ } }
+  const options = { dev: false, port, lan: false,
+    onStart: async () => { starts++ },
+    onClose: async () => { await Promise.resolve(); stops++ }
+  }
+  const first = await startServer(db, options)
+  assert.ok(first)
+  try {
+    assert.equal(starts, 1)
+    assert.equal(await startServer(db, options), null)
+    assert.equal(starts, 1)
+    assert.equal(stops, 0)
+    await Promise.all([first.close(), first.close()])
+    assert.equal(stops, 1)
+    assert.equal(closed, 2)
+  } finally { await first.close() }
+})

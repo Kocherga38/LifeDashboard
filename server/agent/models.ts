@@ -48,7 +48,7 @@ export const commandSchema = {
   }
 }
 
-function endpoint(base: string, path: string) {
+export function localEndpoint(base: string, path: string) {
   const u = new URL(base)
   if (
     u.protocol !== 'http:' ||
@@ -96,7 +96,7 @@ export function localModels(env: NodeJS.ProcessEnv = process.env): Models {
       form.append('language', 'ru')
       form.append('response_format', 'json')
       const data = await post(
-        endpoint(env.TRELLIS_WHISPER_URL || 'http://127.0.0.1:8080', '/inference'),
+        localEndpoint(env.TRELLIS_WHISPER_URL || 'http://127.0.0.1:8080', '/inference'),
         form
       )
       if (!data || typeof data.text !== 'string' || !data.text.trim())
@@ -127,7 +127,7 @@ export function localModels(env: NodeJS.ProcessEnv = process.env): Models {
           }
         : { model, messages, stream: false, format: commandSchema, options: { temperature: 0 } }
       const response = await post(
-        endpoint(
+        localEndpoint(
           env.TRELLIS_LLM_URL || 'http://127.0.0.1:11434',
           compat ? '/v1/chat/completions' : '/api/chat'
         ),

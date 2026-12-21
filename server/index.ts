@@ -1,5 +1,8 @@
 import { openDatabase, migrate } from './database.js'
 import { startServer } from './serve.js'
+import { createLocalModelServices } from './agent/services.js'
+
+const services = createLocalModelServices()
 
 try {
   const db = await openDatabase()
@@ -7,9 +10,12 @@ try {
   await startServer(db, {
     dev: !process.argv.includes('--built'),
     lan: process.argv.includes('--lan') || process.env.TRELLIS_LAN === '1',
-    open: process.env.NO_OPEN !== '1'
+    open: process.env.NO_OPEN !== '1',
+    onStart: services.start,
+    onClose: services.stop
   })
 } catch (error) {
+  await services.stop()
   console.error('\nНе удалось запустить Trellis.\n')
   const e = error as { code?: string; message?: string }
   if (['ECONNREFUSED', 'ETIMEDOUT'].includes(e.code || '') || e.message?.includes('timeout')) {

@@ -35,7 +35,10 @@ function printAddresses(port: number, lan: boolean) {
 }
 export async function startServer(
   db: DB & { end?: () => Promise<void> },
-  options: { dev: boolean; open?: boolean; port?: number; lan?: boolean; lanPassword?: string }
+  options: {
+    dev: boolean; open?: boolean; port?: number; lan?: boolean; lanPassword?: string
+    onStart?: () => Promise<void>; onClose?: () => Promise<void>
+  }
 ) {
   const lan = options.lan ?? process.env.TRELLIS_LAN === '1'
   const host = lan ? '0.0.0.0' : '127.0.0.1'
@@ -167,20 +170,37 @@ export async function startServer(
   console.log(`\nTrellis запущен: ${url}\nИнтерфейс и API работают вместе. Остановка: Control + C.\n`)
   printAddresses(port, lan)
   if (lan && !options.lanPassword) console.log('Вход по Wi-Fi · trellis · пароль на этот запуск', lanPassword)
-  if (options.open) openBrowser(url)
-  let closing = false
-  const close = async () => {
-    if (closing) return
-    closing = true
-    process.removeListener('SIGINT', stop)
-    process.removeListener('SIGTERM', stop)
-    server.closeAllConnections()
-    await closeVite?.()
-    await new Promise<void>((r) => server.close(() => r()))
-    await db.end?.()
+  // Keep the shutdown listeners active during startup and asynchronous cleanup.
+  // Terminal Ctrl+C can reach both the launcher and server; all stop calls share one promise.
+  let closing: Promise<void> | undefined
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  const close = () => {
+    if (!closing) closing = (async () => {
+      const httpClosed = new Promise<void>((r) => server.close(() => r()))
+      server.closeAllConnections()
+      try {
+        await options.onClose?.()
+      } finally {
+        try {
+          await closeVite?.()
+          await httpClosed
+        } finally { await db.end?.() }
+      }
+    })().finally(() => {
+      for (const signal of signals) process.removeListener(signal, stop)
+    })
+    return closing
   }
-  const stop = () => void close().then(() => process.exit(0))
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
+  const stop = () => void close().then(() => process.exit(0), (error) => {
+    console.error('Ошибка остановки Trellis:', error.message)
+    process.exit(1)
+  })
+  for (const signal of signals) process.on(signal, stop)
+  try {
+    await options.onStart?.()
+  } catch (error) {
+    console.warn('Дополнительные сервисы недоступны:', (error as Error).message)
+  }
+  if (options.open && !closing) openBrowser(url)
   return { url, lanUrls: lan ? lanUrls(port) : [], server, close }
 }

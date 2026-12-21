@@ -4,33 +4,57 @@
 
 ## Запуск на Mac
 
-1. Установи [Ollama](https://docs.ollama.com/macos). Если приложение уже открылось, заверши его перед запуском отдельного сервера. В первом терминале запусти локальный режим. При использовании фонового приложения вместо терминала отключи облачные функции [в настройках Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) и перезапусти приложение.
+Если Ollama, модель и Whisper уже установлены, **просто открой Start.command (или выполни npm start)**. Два отдельных терминала больше не нужны. Trellis автоматически:
 
-```sh
-OLLAMA_NO_CLOUD=1 ollama serve
-```
+- проверяет локальные адреса Ollama и Whisper; если они уже работают, использует их;
+- иначе запускает Ollama с отключёнными облачными функциями и Whisper с локальной моделью по умолчанию `~/whisper-models/ggml-small.bin`;
+- ждёт запуска обоих сервисов (до 45 секунд, параллельно), выводит результат проверки в терминале и открывает браузер;
+- при Control + C или остановке Trellis завершает только процессы, которые запустил сам. Сервисы из других программ остаются нетронутыми.
 
-2. Во втором терминале один раз скачай модель. [Qwen3 8B](https://ollama.com/library/qwen3:8b) служит примером. Можно выбрать другую локальную модель с русским языком и [поддержкой JSON Schema](https://docs.ollama.com/capabilities/structured-outputs). Если памяти мало, используй меньшую модель и проверь её на своих фразах.
+Если модель или программа отсутствует, Trellis напечатает подсказку и всё равно откроется. Языковая модель Ollama загружается в память при первом запросе: лишняя оперативная память не занята постоянно. Установленные модели не скачиваются повторно.
+
+### Установка один раз, если моделей ещё нет
+
+1. Установи [Ollama](https://docs.ollama.com/macos). Если после установки открыт отдельный сервер, можно завершить его и в любом случае отключить облачный режим в [настройках Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features). Существующие процессы Trellis не перенастраивает.
+
+2. Один раз скачай модель. При необходимости на время скачивания запусти Ollama обычным способом. Для работы по умолчанию используется `qwen3:8b`. Если памяти мало, можно выбрать меньшую модель с поддержкой JSON Schema и изменить TRELLIS_MODEL.
 
 ```sh
 ollama pull qwen3:8b
-ollama list
 ```
 
-3. Для голоса собери [whisper.cpp](https://github.com/ggml-org/whisper.cpp) в отдельной папке вне Trellis. Понадобятся Git, CMake и инструменты разработчика Apple. В примере используется многоязычная модель small. Варианты с окончанием .en рассчитаны на английский. Оставь [whisper-server](https://github.com/ggml-org/whisper.cpp/tree/master/examples/server) запущенным.
+3. Для голоса при установленном Homebrew:
 
 ```sh
-git clone https://github.com/ggml-org/whisper.cpp.git
-cd whisper.cpp
-cmake -B build -DWHISPER_BUILD_SERVER=ON
-cmake --build build --config Release -j 4
-sh ./models/download-ggml-model.sh small
-./build/bin/whisper-server -m models/ggml-small.bin -l ru --host 127.0.0.1 --port 8080
+brew install whisper.cpp
+mkdir -p ~/whisper-models
+curl --fail --location https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin -o ~/whisper-models/ggml-small.bin
 ```
 
-4. Запусти Postgres.app. В новом терминале в папке Trellis выполни `npm start` (Node.js 24+). Открой локальную ссылку из терминала, обычно [localhost:5180](http://localhost:5180). Загружать модели заново при каждом запуске не нужно.
+   Для сборки [whisper.cpp](https://github.com/ggml-org/whisper.cpp) из исходников Trellis также ищет `~/whisper.cpp/build/bin/whisper-server` и модель `~/whisper.cpp/models/ggml-small.bin`. Варианты с окончанием .en рассчитаны на английский. Если пути отличаются, один раз укажи их в .env по образцу ниже.
+
+4. Запусти Postgres.app, если сервер базы данных ещё не работает. Затем запусти Trellis через Start.command или `npm start` (Node.js 24+). Откроется браузер, отдельные команды для запуска Ollama и Whisper не требуются.
 
 5. Проверь текст «Сегодня вес 72,5 кг, спал с 23:40 до 07:10, на обед рис с рыбой, потратил 200 рублей на транспорт». Ожидаются вес, сон с предыдущего дня, заметка о еде и расход. До подтверждения можно исправить текст, повторить разбор или убрать галочки. Для проверки без сохранения нажми **Отмена**. Затем попробуй запись голоса и разреши микрофон для localhost.
+
+### Если нейросети установлены по нестандартным путям
+
+В .env (файл в корне Trellis) можно указать:
+
+```dotenv
+TRELLIS_OLLAMA_BIN=/opt/homebrew/bin/ollama
+TRELLIS_WHISPER_BIN=/opt/homebrew/bin/whisper-server
+TRELLIS_WHISPER_MODEL=~/whisper-models/ggml-small.bin
+```
+
+Обычно это не требуется. При TRELLIS_AUTOSTART_MODELS=0 приложение не запускает свои процессы моделей и продолжает использовать уже запущенные сервисы. Отдельный совместимый с OpenAI сервер (TRELLIS_LLM_API=openai) нужно запускать самостоятельно. При нестандартном порте используются TRELLIS_LLM_URL и TRELLIS_WHISPER_URL. Ollama и Whisper при автоматическом запуске привязаны к loopback, даже если интерфейс Trellis доступен по домашней сети.
+
+Если автозапуск не удался, проверь сообщения в терминале Trellis. Для диагностики можно по-прежнему запускать модели вручную:
+
+```sh
+OLLAMA_NO_CLOUD=1 ollama serve
+whisper-server -m ~/whisper-models/ggml-small.bin -l ru --host 127.0.0.1 --port 8080
+```
 
 ### Как ассистент считает питание
 

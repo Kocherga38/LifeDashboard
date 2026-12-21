@@ -51,8 +51,17 @@ try {
     console.error(e.message)
     process.exitCode = 1
   })
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal))
+  let stopping = false
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  const forward = (signal) => {
+    if (stopping) return
+    stopping = true
+    child.kill(signal === 'SIGHUP' ? 'SIGTERM' : signal)
+  }
+  const handlers = signals.map((signal) => () => forward(signal))
+  signals.forEach((signal, i) => process.on(signal, handlers[i]))
   child.once('exit', (code) => {
+    signals.forEach((signal, i) => process.removeListener(signal, handlers[i]))
     process.exitCode = code ?? 0
   })
 } catch (error) {
