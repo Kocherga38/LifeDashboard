@@ -87,7 +87,12 @@ test('Loopback model HTTP adapters: multipart WAV, structured outputs, alternati
   })
   fake.use(express.json())
   fake.post('/api/chat', (req, res) => {
-    schema = req.body.format.properties.actions.items.oneOf.length === 8
+    const commands = req.body.format.properties.actions.items.oneOf
+    const meal = commands.find((c: any) => c.properties.kind.const === 'meal')
+    schema = commands.length === 8 && meal.required.includes('meal') &&
+      meal.properties.milliliters.type === 'number' && meal.properties.quantity.type === 'string'
+    assert.match(req.body.messages[0].content, /Не заменяй мл граммами/)
+    assert.match(req.body.messages[0].content, /Никогда не ставь 0 или null/)
     res.json({ message: { content: JSON.stringify({ actions: [weight] }) } })
   })
   fake.post('/v1/chat/completions', (req, res) =>
@@ -415,4 +420,74 @@ test('Model diagnostics distinguish HTTP, transport and parse errors without exp
   closed.close()
   await assert.rejects(localModels({ TRELLIS_LLM_URL: closed.url }).interpret('test', '2024-03-01', undefined, e => entries.push(e)))
   assert.match(JSON.stringify(entries), /ECONNREFUSED|fetch failed/)
+})
+
+test('Food quantities with unknown mass survive preview and confirmation; units remain truthful', async (t) => {
+  const db = await testDatabase()
+  await migrate(db)
+  const secret = randomBytes(32).toString('hex')
+  const food = (name: string, fields: Record<string, unknown> = {}) => ({ kind: 'meal', date: 'today', name, ...fields })
+  // Simulate a model filling optional grams with zero instead of omitting it.
+  // Synthetic products/quantities; no real user transcript is stored in this fixture.
+  let proposed = [
+    food('гречка', { grams: 100 }),
+    ...['молоко', 'сахар', 'соль', 'рис', 'тунец', 'кукуруза', 'соус', 'капуста'].map(name => food(name, { grams: 0 })),
+    food('банан', { grams: 80 }),
+    food('яблоко', { grams: 150 })
+  ]
+  const { url, close } = await apiServer(express().use('/api/agent', agentApi(db, {
+    transcribe: async () => 'Тестовая речь',
+    interpret: async () => ({ actions: proposed })
+  }, secret)))
+  t.after(async () => { close(); await db.end() })
+  const send = async (path: string, body: unknown, status = 200) => {
+    const response = await fetch(url + '/api/agent/' + path, { method: 'POST',
+      headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body) })
+    const data = await response.json()
+    assert.equal(response.status, status, JSON.stringify(data))
+    return data
+  }
+  const old = await send('preview', { text: 'Тест старой модели' })
+  assert.equal(old.actions.length, 11)
+  assert.deepEqual(old.issues, [])
+  assert.equal(old.actions.filter((a: any) => a.summary.includes('заметка без массы и расчёта')).length, 8)
+  assert.match(old.actions[1].summary, /Не указан.*молоко.*заметка без массы/)
+  assert.equal((await db.query('SELECT * FROM meal_notes')).rows.length, 0)
+  await send('confirm', { id: old.id, positions: old.actions.map((a: any) => a.position), confirmed: true }, 201)
+  assert.equal((await db.query('SELECT * FROM meal_notes')).rows.length, 8)
+  assert.equal((await db.query("SELECT * FROM journal_entries WHERE kind='meals'")).rows.length, 3)
+
+  proposed = [
+    food('молоко', { meal: 'Завтрак', quantity: '40–60 мл', grams: 0 }),
+    food('сахар', { meal: 'Завтрак', quantity: 'немного', grams: null }),
+    food('рис', { meal: 'Обед' }),
+    food('кефир 3,2%', { meal: 'Ужин', milliliters: 250, grams: 0 }),
+    food('гречка варёная', { meal: 'Завтрак', grams: 200 }),
+    food('соль', { meal: 'Обед', grams: -2 }),
+    food('яблоко', { meal: 'Перекус', grams: 100, milliliters: 100 })
+  ]
+  const revised = await send('preview', { text: 'Тест новой модели' })
+  assert.equal(revised.actions.length, 5)
+  assert.deepEqual(revised.issues, [
+    '№6 · соль · Масса должна быть положительным числом в граммах.',
+    '№7 · яблоко · Указано несколько разных количеств. Уточни массу, объём или описание количества.'
+  ])
+  assert.match(revised.actions[0].summary, /Завтрак.*молоко.*40–60 мл.*заметка/)
+  assert.match(revised.actions[1].summary, /Завтрак.*сахар.*немного/)
+  assert.match(revised.actions[2].summary, /Обед.*рис.*заметка/)
+  assert.match(revised.actions[3].summary, /Ужин.*кефир 3,2%.*250 мл.*заметка/)
+  assert.doesNotMatch(revised.actions[3].summary, /250 г/)
+  assert.match(revised.actions[4].summary, /Завтрак.*184 ккал/)
+  await send('confirm', { id: revised.id, positions: revised.actions.map((a: any) => a.position), confirmed: true }, 201)
+  const notes = (await db.query('SELECT meal,description FROM meal_notes')).rows
+  assert.ok(notes.some(r => r.meal === 'Ужин' && r.description === 'кефир 3,2% · 250 мл'))
+  assert.ok(notes.some(r => r.meal === 'Завтрак' && r.description === 'молоко · 40–60 мл'))
+  assert.ok(notes.some(r => r.meal === 'Завтрак' && r.description === 'сахар · немного'))
+  assert.equal((await db.query("SELECT * FROM journal_entries WHERE kind='meals'")).rows.length, 4)
+  // The forgiving food-only fallback must never allow invalid weight or finance.
+  for (const invalid of [{ ...weight, value: 0 }, { ...expense, amount: 0 }, food('рыба', { grams: '100' }),
+    food('рыба', { milliliters: -1 }), food('рыба', { grams: 100, kcal: 50 })]) {
+    await assert.rejects(prepare(db, invalid, '2026-12-21'))
+  }
 })

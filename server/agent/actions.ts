@@ -35,7 +35,17 @@ function asDate(value: string, today: string) {
 function fields(raw: unknown) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('Команда не распознана.')
-  const record = raw as Record<string, unknown>
+  const record = { ...(raw as Record<string, unknown>) }
+  // Some local models fill optional numeric fields with zero/null, even when
+  // the user never provided a quantity. Only for food, preserve it as a note.
+  // Never apply this fallback to body weight, monetary amounts or other fields.
+  if (record.kind === 'meal') {
+    for (const key of ['grams', 'milliliters']) {
+      if (record[key] === 0 || record[key] === null) delete record[key]
+    }
+    if (record.quantity === null || record.quantity === '') delete record.quantity
+    if (record.meal === undefined || record.meal === null || record.meal === '') record.meal = 'Не указан'
+  }
   const schema = commandSchema.properties.actions.items.oneOf.find(
     (s) => s.properties.kind.const === record.kind
   )
@@ -54,7 +64,10 @@ function fields(raw: unknown) {
           ? typeof value !== 'number' || !(value > 0 && Number.isFinite(value))
           : typeof value !== 'string' || !value.trim() || value.length > 200 || value.includes('\0')
     )
-      throw new Error('Проверь поле ' + key + '.')
+      throw new Error(key === 'grams' ? 'Масса должна быть положительным числом в граммах.'
+        : key === 'milliliters' ? 'Объём должен быть положительным числом в миллилитрах.'
+        : key === 'quantity' ? 'Уточни количество продукта словами.'
+        : key === 'meal' ? 'Уточни приём пищи.' : 'Проверь поле ' + key + '.')
   }
   return record
 }
@@ -103,11 +116,17 @@ export async function prepare(db: Queryable, raw: unknown, today: string): Promi
     const name = String(r.name).trim(),
       meal = String(r.meal ?? 'Не указан')
     if (r.grams !== undefined && Number(r.grams) > 100000) throw new Error('Уточни массу.')
-    if (!r.grams) {
+    if (r.milliliters !== undefined && Number(r.milliliters) > 100000) throw new Error('Уточни объём.')
+    if ([r.grams, r.milliliters, r.quantity].filter(value => value !== undefined).length > 1)
+      throw new Error('Указано несколько разных количеств. Уточни массу, объём или описание количества.')
+    if (r.grams === undefined) {
+      const quantity = r.milliliters !== undefined ? Number(r.milliliters).toLocaleString('ru-RU', { useGrouping: false, maximumFractionDigits: 10 }) + ' мл' :
+        r.quantity !== undefined ? String(r.quantity).trim() : ''
+      const description = name + (quantity ? ' · ' + quantity : '')
       return {
         table: 'meal_notes',
-        summary: label(meal + ' · ' + name + ' · заметка без массы и расчёта'),
-        apply: async (c) => (await insertPlan(c, 'meal-notes', { date, meal, description: name })).id
+        summary: label(meal + ' · ' + description + ' · заметка без массы и расчёта'),
+        apply: async (c) => (await insertPlan(c, 'meal-notes', { date, meal, description })).id
       }
     }
     const match = await matchFood(db, name)

@@ -222,7 +222,9 @@ export function agentApi(
             actions.push({ position, action })
           } catch (e) {
             if ((e as { code?: string }).code) throw e
-            issues.push('№' + (position + 1) + ' · ' + (e as Error).message)
+            const item = raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'meal' &&
+              'name' in raw && typeof raw.name === 'string' ? raw.name.trim().slice(0, 100) : ''
+            issues.push('№' + (position + 1) + ' · ' + (item ? item + ' · ' : '') + (e as Error).message)
           }
         }
         if (signal.aborted) return
