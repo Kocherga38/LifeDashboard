@@ -3,13 +3,13 @@ import type { FormEvent } from 'react'
 import { api, today } from './api'
 import './planning.css'
 type Note = { id: string; date: string; meal: string; description: string }
-export default function MealNotes({ month }: { month: string }) {
+export default function MealNotes({ month, onDates }: { month: string; onDates: (items: Note[]) => void }) {
   const [items, setItems] = useState<Note[]>([])
   const [form, setForm] = useState({ date: today(), meal: '', description: '' })
   const [editId, setEditId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const load = () => api<Note[]>('/api/meal-notes').then(setItems)
+  const load = () => api<Note[]>('/api/meal-notes').then(items=>{setItems(items);onDates(items)})
   useEffect(() => { void load().catch((e) => setError(e.message)) }, [])
   async function save(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('')

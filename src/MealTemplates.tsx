@@ -30,7 +30,8 @@ export default function MealTemplates({ products, meals, onAdded }: Props) {
   useEffect(() => { setDraft(template?.items.map(x => ({...x})) ?? []) }, [template])
   const lookup = new Map(products.map(p => [String(p.name), p]))
   const totals = (list: Item[]) => Object.fromEntries(nutrients.map(n => [
-    n, list.reduce((sum, item) => sum + Number(lookup.get(item.name)?.[n] ?? 0) * item.grams / 100, 0)
+    n, list.length && list.every(i=>lookup.get(i.name)?.[n]!=null)
+      ? num(list.reduce((sum, item) => sum + Number(lookup.get(item.name)?.[n]) * item.grams / 100, 0)) : '—'
   ]))
   // Шаблоны основаны на продуктах с известной граммовкой.
   const candidateEntries = meals.filter(m => m.date === sourceDate && m.meal === sourceMeal && m.mode !== 'manual')
@@ -104,7 +105,7 @@ export default function MealTemplates({ products, meals, onAdded }: Props) {
           <input type="number" min="0.01" step="any" value={item.grams} onChange={e=>setDraft(d=>d.map((x,j)=>i===j?{...x,grams:Number(e.target.value)}:x))}/>
         </label>)}
       </div>
-      <p className="muted">{nutrients.map(n=>`${n==='kcal'?'Ккал':n==='protein'?'Б':n==='fat'?'Ж':n==='carbs'?'У':'Клетчатка'}: ${num(totals(draft)[n])}`).join(' · ')}</p>
+      <p className="muted">{nutrients.map(n=>`${n==='kcal'?'Ккал':n==='protein'?'Б':n==='fat'?'Ж':n==='carbs'?'У':'Клетчатка'}: ${totals(draft)[n]}`).join(' · ')}</p>
       <div className="form-actions">
         <button type="button" disabled={busy || draft.some(i=>i.grams<=0 || !lookup.has(i.name))} onClick={()=>void addMeal()}>Добавить в дневник</button>
         <button type="button" className="secondary" disabled={busy} onClick={()=>startEdit(template)}>Изменить шаблон</button>
@@ -126,7 +127,7 @@ export default function MealTemplates({ products, meals, onAdded }: Props) {
         <label>Масса, г<input type="number" min="0.01" step="any" value={item.grams} onChange={e=>setItems(a=>a.map((x,j)=>i===j?{...x,grams:Number(e.target.value)}:x))}/></label>
         <button className="secondary" type="button" disabled={items.length===1} onClick={()=>setItems(a=>a.filter((_,j)=>j!==i))}>Убрать</button>
       </div>)}
-      <p className="muted">{nutrients.map(n=>`${n==='kcal'?'Ккал':n==='protein'?'Б':n==='fat'?'Ж':n==='carbs'?'У':'Клетчатка'}: ${num(totals(items)[n])}`).join(' · ')}</p>
+      <p className="muted">{nutrients.map(n=>`${n==='kcal'?'Ккал':n==='protein'?'Б':n==='fat'?'Ж':n==='carbs'?'У':'Клетчатка'}: ${totals(items)[n]}`).join(' · ')}</p>
       <div className="form-actions">
         <button type="button" className="secondary" disabled={items.length>=40} onClick={()=>setItems(a=>[...a,{name:'',grams:50}])}>+ Продукт</button>
         <button type="button" disabled={busy || !title.trim()} onClick={()=>void submit()}>{editing?'Сохранить изменения':'Сохранить шаблон'}</button>

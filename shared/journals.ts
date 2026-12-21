@@ -1,3 +1,4 @@
+import { portion, validateComposition } from './nutrition.js'
 export type Kind = 'shifts' | 'weights' | 'measurements' | 'products' | 'meals' | 'workouts'
 export type Entry = Record<string, unknown> & { id: string; date?: string; name?: string }
 export type Field = {
@@ -19,7 +20,8 @@ const nutrientFields: Field[] = nutrients.map((key, i) => ({
   label: `${nutrientLabels[i]} / 100 г`,
   type: 'number',
   min: 0,
-  max: 1000
+  max: 1000,
+  optional: true
 }))
 // Здесь КБЖУ относится к целому блюду, а не к 100 граммам.
 export const manualMealFields: Field[] = [
@@ -115,9 +117,8 @@ export const journals: Record<Kind, { title: string; description: string; fields
 export function isKind(value: string): value is Kind {
   return Object.hasOwn(journals, value)
 }
-export function mealNutrientTotal(entry: Record<string, unknown>, nutrient: (typeof nutrients)[number]): number {
-  const amount = Number(entry[nutrient] ?? 0)
-  return entry.mode === 'manual' ? amount : (amount * Number(entry.grams ?? 0)) / 100
+export function mealNutrientTotal(entry: Record<string, unknown>, nutrient: (typeof nutrients)[number]): number | null {
+  return portion(entry,nutrient)
 }
 export function validDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -174,6 +175,9 @@ export function validateEntry(kind: Kind, raw: unknown): Record<string, unknown>
     if (field.options && !field.options.includes(String(value)))
       throw new Error(`Выбери значение «${field.label}».`)
     output[field.key] = typeof value === 'string' ? value.trim() : value
+  }
+  if (!manualMeal && (kind === 'products' || kind === 'meals')) {
+    Object.assign(output, validateComposition(input))
   }
   if (manualMeal) {
     output.mode = 'manual'

@@ -1,3 +1,8 @@
+import Nutrition from './Nutrition'
+import { extras } from '../shared/nutrition'
+import { catalog, uniqueProducts } from '../shared/catalog'
+const detailKeys = [...extras.map(m=>m.key),'source']
+const detailValues = (r: Record<string,unknown>)=>Object.fromEntries(detailKeys.map(key=>[key,String(r[key]??'')]))
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -37,6 +42,8 @@ function makeForm(kind: Kind) {
 }
 export default function Journal({ kind }: { kind: Kind }) {
   const meta = journals[kind]
+  const [notes,setNotes]=useState<{date:string}[]>([])
+  const [duplicates,setDuplicates]=useState(false)
   const [rows, setRows] = useState<Entry[]>([]),
     [products, setProducts] = useState<Entry[]>([])
   const [form, setForm] = useState<Record<string, string>>(() => makeForm(kind))
@@ -108,7 +115,10 @@ export default function Journal({ kind }: { kind: Kind }) {
       .then(([data, p, g]) => {
         if (c.signal.aborted) return
         setRows(data)
-        setProducts(p)
+        if(kind==='meals'){
+          setProducts(uniqueProducts(p))
+          setDuplicates(new Set(p.map(x=>x.name)).size!==p.length)
+        }
         setGoals(g)
         setReady(true)
         if (kind === 'workouts') setExercise(String(data[0]?.name ?? ''))
@@ -132,7 +142,9 @@ export default function Journal({ kind }: { kind: Kind }) {
   const mealTotals = Object.fromEntries(
     nutrients.map((n) => [
       n,
-      dailyMeals.reduce((s, r) => s + mealNutrientTotal(r, n), 0)
+      dailyMeals.some(r=>r[n]!=null)
+        ? (dailyMeals.some(r=>r[n]==null)||notes.some(r=>r.date===day)?'≥ ':'')+
+          num(dailyMeals.reduce((s, r) => s + (mealNutrientTotal(r, n)??0), 0)) : '—'
     ])
   )
   const complete = selected.filter(completeShift)
@@ -195,15 +207,17 @@ export default function Journal({ kind }: { kind: Kind }) {
     return { ...base, average: last7.reduce((s, v) => s + value(v, 'weight'), 0) / last7.length }
   })
   function change(key: string, v: string) {
-    if (kind === 'meals' && key === 'name') { setSelectedPortion(''); setPortionCount('1') }
+    if (kind === 'meals' && mealMode==='product' && key === 'name') { setSelectedPortion(''); setPortionCount('1') }
     if (kind === 'meals' && key === 'grams') setSelectedPortion('')
     setForm((current) => {
       const next = { ...current, [key]: v }
-      if (kind === 'meals' && key === 'name') {
+      if (kind === 'meals' && mealMode==='product' && key === 'name') {
         const product = products.find((p) => p.name === v)
         if (product) {
-          for (const n of nutrients) next[n] = String(product[n])
-        } else if (products.some((p) => p.name === current.name)) {
+          Object.assign(next,detailValues(product))
+          for (const n of nutrients) next[n] = String(product[n]??'')
+        } else if (current.source || products.some((p) => p.name === current.name)) {
+          Object.assign(next,detailValues({}))
           for (const n of nutrients) next[n] = ''
         }
       }
@@ -217,7 +231,7 @@ export default function Journal({ kind }: { kind: Kind }) {
     setSelectedPortion('')
     setPortionCount('1')
     setForm((current) => ({
-      ...current, name: '', grams: '', kcal: '', protein: '', fat: '', carbs: '', fiber: '', note: ''
+      ...current, ...detailValues({}), name: '', grams: '', kcal: '', protein: '', fat: '', carbs: '', fiber: '', note: ''
     }))
   }
   function reset() {
@@ -236,8 +250,8 @@ export default function Journal({ kind }: { kind: Kind }) {
     setError('')
     setNotice('')
     setExtraMeasurements(Object.fromEntries(Object.entries((row.extras && typeof row.extras === 'object' && !Array.isArray(row.extras) ? row.extras : {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)])))
-    setForm(
-      Object.fromEntries(
+    setForm({ ...detailValues(row),
+      ...Object.fromEntries(
         (kind === 'meals' && row.mode === 'manual' ? manualMealFields : meta.fields).map((f) => [
           f.key,
           repeat && f.key === 'date'
@@ -247,7 +261,7 @@ export default function Journal({ kind }: { kind: Kind }) {
               : String(row[f.key] ?? '')
         ])
       )
-    )
+    })
     editor.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
   async function save(e: FormEvent) {
@@ -272,6 +286,9 @@ export default function Journal({ kind }: { kind: Kind }) {
                 : form[f.key]
           ])
         ), ...(kind === 'meals' && mealMode === 'manual' ? { mode: 'manual' } : {}),
+          ...((kind==='products'||kind==='meals'&&mealMode==='product')?{
+            source:form.source??'',...Object.fromEntries(extras.filter(m=>form[m.key]?.trim()).map(m=>[m.key,Number(form[m.key].replace(',','.'))]))
+          }:{}),
           extras: kind === 'measurements' ? Object.fromEntries(Object.entries(extraMeasurements).filter(([, cm]) => cm.trim()).map(([name, cm]) => [name, Number(cm.replace(',', '.'))])) : undefined }
       )
       if (kind === 'measurements') {
@@ -376,7 +393,7 @@ export default function Journal({ kind }: { kind: Kind }) {
         ) : (
           <input
             type={f.type === 'sets' ? 'text' : (f.type ?? 'text')}
-            list={kind === 'meals' && f.key === 'name' ? 'food-products' : undefined}
+            list={kind === 'meals' && mealMode==='product' && f.key === 'name' ? 'food-products' : undefined}
             value={form[f.key] ?? ''}
             min={f.type === 'date' ? '1900-01-01' : (f.min ?? 0)}
             max={f.type === 'date' ? '2100-12-31' : f.max}
@@ -477,7 +494,7 @@ export default function Journal({ kind }: { kind: Kind }) {
             {nutrients.map((n, i) => (
               <div key={n}>
                 <p className="muted">{nutrientLabels[i]}</p>
-                <strong>{num(mealTotals[n])}</strong>
+                <strong>{mealTotals[n]}</strong>
                 <small>Цель: {goals[n] === undefined ? 'не задана' : num(goals[n])}</small>
               </div>
             ))}
@@ -505,6 +522,8 @@ export default function Journal({ kind }: { kind: Kind }) {
           </details>
         </section>
       )}
+      {ready && kind==='meals' && duplicates && <p className="message error">Есть продукты с одинаковым именем. Уточни их названия в справочнике для автоподстановки.</p>}
+      {ready && kind==='meals' && <Nutrition rows={rows} notes={notes} goals={goals} day={day}/>}
       {ready && kind === 'meals' && <MealTemplates products={products} meals={rows} onAdded={(entries) => { setRows(current => [...entries,...current]); setDay(String(entries[0]?.date ?? today())); setNotice('Приём пищи добавлен из шаблона.') }} />}
       <section ref={editor} className={`card form-card ${editId ? 'editing' : ''}`}>
         <h2>{editId ? 'Редактировать запись' : 'Добавить запись'}</h2>
@@ -516,6 +535,10 @@ export default function Journal({ kind }: { kind: Kind }) {
               disabled={disabled} onClick={() => switchMealMode('manual')}>КБЖУ вручную</button>
           </div>
         )}
+        {kind==='products'&&!editId&&<label>Взять за основу из USDA
+          <select value="" onChange={e=>{const entry=catalog.find(c=>c.id===e.target.value);if(entry)fill(entry,true)}}>
+            <option value="">Выбери продукт для заполнения</option>{catalog.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>}
         <form onSubmit={save} noValidate>
           <div className="journal-form">
             {(kind === 'meals' && mealMode === 'manual'
@@ -618,6 +641,12 @@ export default function Journal({ kind }: { kind: Kind }) {
               </details>
             </>
           )}
+          {(kind==='products'||kind==='meals'&&mealMode==='product')&&<details className="composition-details">
+            <summary>Витамины, минералы и жирные кислоты на 100 г</summary>
+            <p className="muted">Оставь неизвестные поля пустыми. Ноль означает подтверждённое отсутствие.</p>
+            <label>Источник<input maxLength={500} value={form.source??''} onChange={e=>change('source',e.target.value)}/></label>
+            <div className="feature-grid">{extras.map(m=><label key={m.key}>{m.label}, {m.unit}<input type="number" step="any" min="0" value={form[m.key]??''} onChange={e=>change(m.key,e.target.value)}/></label>)}</div>
+          </details>}
           <datalist id="food-products">
             {products.map((p) => (
               <option key={p.id} value={String(p.name)} />
@@ -636,7 +665,7 @@ export default function Journal({ kind }: { kind: Kind }) {
         </form>
         {kind === 'meals' && mealMode === 'product' && (
           <small>
-            Нутриенты указаны на 100 г. Их значения сохраняются с приёмом пищи: изменение
+            В подсказках есть твои продукты и справочные значения USDA. Выбирай точное название и способ приготовления. Нутриенты указаны на 100 г. Их значения сохраняются с приёмом пищи: изменение
             справочника не перепишет историю.
           </small>
         )}
@@ -700,7 +729,7 @@ export default function Journal({ kind }: { kind: Kind }) {
           )}
         </section>
       )}
-      {ready && kind === 'meals' && <MealNotes month={month} />}
+      {ready && kind === 'meals' && <MealNotes month={month} onDates={setNotes} />}
       {ready && (
         <section className="card journal-table">
           <h2>История · {selected.length}</h2>
@@ -735,7 +764,7 @@ export default function Journal({ kind }: { kind: Kind }) {
                           className={f.type === 'textarea' ? 'composition-cell' : f.key === 'note' ? 'note-cell' : ''}
                         >
                           {kind === 'meals' && nutrients.some((n) => n === f.key)
-                            ? (r[f.key] === null || r[f.key] === undefined ? '—' : num(mealNutrientTotal(r, f.key as (typeof nutrients)[number])))
+                            ? (r[f.key] === null || r[f.key] === undefined ? '—' : num(mealNutrientTotal(r, f.key as (typeof nutrients)[number])!))
                             : kind === 'meals' && f.key === 'name' && r.mode === 'manual'
                               ? `${String(r.name)} · вручную`
                               : r[f.key] === null || r[f.key] === undefined || r[f.key] === ''

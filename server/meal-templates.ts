@@ -1,7 +1,8 @@
+import { catalog } from '../shared/catalog.js'
 import express from 'express'
 import { randomUUID } from 'node:crypto'
 import type { DB } from './database.js'
-import { nutrients, validDate, validateEntry } from '../shared/journals.js'
+import { validDate, validateEntry } from '../shared/journals.js'
 
 type Item = { name: string; grams: number }
 function parseItems(raw: unknown): Item[] {
@@ -64,15 +65,19 @@ export function createMealTemplatesApi(db: DB) {
       const names = [...new Set(wanted.map(x=>x.name))]
       const products = (await client.query("SELECT data FROM journal_entries WHERE kind='products' AND data->>'name'=ANY($1::text[]) ORDER BY created_at DESC", [names])).rows
       const byName = new Map<string, Record<string, unknown>>()
-      for (const row of products) if (!byName.has(String(row.data.name))) byName.set(String(row.data.name),row.data)
+      for (const row of products) {
+        const name = String(row.data.name)
+        if (byName.has(name)) throw new Error('В справочнике несколько продуктов с именем «'+name+'». Уточни названия.')
+        byName.set(name,row.data)
+      }
+      for (const food of catalog) if (!byName.has(food.name!)) byName.set(food.name!,food)
       const missing = names.filter(n=>!byName.has(n))
       if (missing.length) { await client.query('ROLLBACK'); res.status(409).json({error: 'Нет в справочнике: '+missing.join(', ')});return }
       const saved = []
       for (const item of wanted) {
         const product = byName.get(item.name)!
         const data = validateEntry('meals',{
-          date,meal,time,note,name:item.name,grams:item.grams,
-          ...Object.fromEntries(nutrients.map(n=>[n,Number(product[n])]))
+          ...product,date,meal,time,note,name:item.name,grams:item.grams
         })
         const entryId = randomUUID()
         await client.query("INSERT INTO journal_entries(id,kind,data) VALUES($1,'meals',$2::jsonb)",[entryId,JSON.stringify(data)])

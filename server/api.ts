@@ -1,3 +1,4 @@
+import { nutritionApi } from './nutrition.js'
 import { debtApi } from './debts.js'
 import express from 'express'
 import type { ErrorRequestHandler } from 'express'
@@ -160,6 +161,7 @@ export function createApi(db: DB) {
   })
   app.use(express.json({ limit: '2mb' }))
   app.use(createActivityApi(db))
+  app.use('/api/nutrition', nutritionApi(db))
   app.use('/api/debts', debtApi(db))
   app.use(createHouseholdApi(db))
   app.get('/api/operation-categories', async (_req, res) => {

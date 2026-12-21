@@ -60,3 +60,47 @@
 .feature-panel b {
   font-variant-numeric: tabular-nums;
 }
+.feature-panel .nutrient-line {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 0.8fr;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  margin: 7px 0;
+}
+.nutrient-line small,
+.nutrient-line progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--lime);
+  font-weight: 400;
+}
+.nutrient-line span {
+  min-width: 0;
+}
+.feature-panel .nutrient-line[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.nutrient-edit,
+.intake-history .feature-row {
+  margin: 8px 0;
+  border-bottom: 1px solid var(--line);
+  padding: 6px 0;
+}
+.intake-history {
+  max-height: 340px;
+  overflow: auto;
+}
+.feature-panel a {
+  color: var(--lime);
+}
+.composition-details {
+  margin: 16px 0;
+}
+.composition-details summary {
+  cursor: pointer;
+}
+.composition-details .feature-grid {
+  margin: 12px 0;
+}
