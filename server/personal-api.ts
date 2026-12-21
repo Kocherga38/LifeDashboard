@@ -12,7 +12,7 @@ const textValid = (s: unknown, max = 100): s is string =>
 
 export function createPersonalApi(db: DB) {
   const app = express()
-  app.use('/api/diary', express.json({ limit: Number.MAX_SAFE_INTEGER }))
+  app.use('/api/diary', express.json({ limit: process.env.TRELLIS_DIARY_LIMIT || '128mb' }))
   app.use(express.json({ limit: '2mb' }))
 
   const sleepFields = `id,to_char(slept_at,'YYYY-MM-DD"T"HH24:MI') AS "sleptAt",
@@ -424,8 +424,15 @@ export function createPersonalApi(db: DB) {
 
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
     const known = !error.code && !error.syscall
-    console.error(error.message)
-    res.status(error.type === 'entity.parse.failed' ? 400 : known ? 400 : 503).json({
+    if (error.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Слишком большой запрос. Уменьши вложения или проверь лимит сервера.' })
+      return
+    }
+    if (error.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Некорректный JSON.' })
+      return
+    }
+    res.status(known ? 400 : 503).json({
       error: known ? error.message : 'Не удалось выполнить запрос. Проверь, что PostgreSQL запущен, и повтори.'
     })
   }

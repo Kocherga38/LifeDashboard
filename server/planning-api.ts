@@ -186,9 +186,16 @@ export function createPlanningApi(db: DB) {
     res.json(value)
   })
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
-    console.error(error.message)
+    if (error.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Слишком большой запрос. Уменьши вложения или проверь лимит сервера.' })
+      return
+    }
+    if (error.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Некорректный JSON.' })
+      return
+    }
     const known = !error.code && !error.syscall
-    res.status(error.type === 'entity.parse.failed' ? 400 : known ? 400 : 503).json({ error: known ? error.message : 'Не удалось выполнить запрос. Проверь PostgreSQL и повтори.' })
+    res.status(known ? 400 : 503).json({ error: known ? error.message : 'Не удалось выполнить запрос. Проверь PostgreSQL и повтори.' })
   }
   app.use(errors)
   return app

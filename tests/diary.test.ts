@@ -7,7 +7,7 @@ import { migrate } from '../server/database.js'
 import { createPersonalApi } from '../server/personal-api.js'
 import { createPlanningApi } from '../server/planning-api.js'
 import { createApi } from '../server/api.js'
-import { MAX_DIARY_IMAGE_BYTES } from '../shared/diary.js'
+import { diaryFileIsImage, MAX_DIARY_IMAGE_BYTES } from '../shared/diary.js'
 
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const image = (dataUrl = png) => ({ id: randomUUID(), name: 'Фото.png', dataUrl })
@@ -47,10 +47,13 @@ test('Дневник сохраняет картинки, редактирует
     assert.deepEqual((await request('/api/export')).body.diary_entries.find((x: { id: string }) => x.id === id).images, attachments)
     assert.equal((await request('/api/diary', 'POST', { ...input, images: [] })).status, 400)
     for (const invalid of [null, {}, Array.from({ length: 9 }, () => image()), [attachments[0], attachments[0]],
-      [image('data:image/svg+xml;base64,PHN2Zy8+')], [image('https://example.com/image.png')],
+      [image('https://example.com/image.png')],
       [image('data:image/png;base64,!!!!')]]) {
       assert.equal((await request('/api/diary', 'POST', { ...input, images: invalid })).status, 400)
     }
+    const download = image('data:image/svg+xml;base64,PHN2Zy8+')
+    assert.equal(diaryFileIsImage(download), false)
+    assert.equal((await request('/api/diary', 'POST', { ...input, images: [download] })).status, 201)
     // Uploaded photos above the 1 MB compression target remain valid (e.g. legacy data).
     const uncompressedPhoto = image('data:image/png;base64,' + Buffer.alloc(MAX_DIARY_IMAGE_BYTES + 1).toString('base64'))
     assert.equal((await request('/api/diary', 'POST', { ...input, images: [uncompressedPhoto] })).status, 201)

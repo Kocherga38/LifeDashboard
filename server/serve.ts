@@ -1,6 +1,6 @@
 import express from 'express'
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -34,7 +34,7 @@ function printAddresses(port: number, lan: boolean) {
 }
 export async function startServer(
   db: DB & { end?: () => Promise<void> },
-  options: { dev: boolean; open?: boolean; port?: number; lan?: boolean }
+  options: { dev: boolean; open?: boolean; port?: number; lan?: boolean; lanPassword?: string }
 ) {
   const lan = options.lan ?? process.env.TRELLIS_LAN === '1'
   const host = lan ? '0.0.0.0' : '127.0.0.1'
@@ -54,6 +54,25 @@ export async function startServer(
     throw new Error('PORT должен быть от 1024 до 65000.')
   const app = express()
   const server = createServer(app)
+  const lanPassword = options.lanPassword || randomBytes(12).toString('base64url')
+  const auth = Buffer.from('Basic ' + Buffer.from('trellis:' + lanPassword).toString('base64'))
+  app.use((req, res, next) => {
+    res.set('X-Frame-Options', 'DENY')
+    if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store')
+    const local = req.socket.remoteAddress === '127.0.0.1'
+    if (local && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '')) {
+      res.sendStatus(403)
+      return
+    }
+    if (!local && lan) {
+      const provided = Buffer.from(req.headers.authorization || '')
+      if (provided.length !== auth.length || !timingSafeEqual(auth, provided)) {
+        res.set('WWW-Authenticate', 'Basic realm="Trellis"').sendStatus(401)
+        return
+      }
+    }
+    next()
+  })
   app.use((req, res, next) => {
     if (req.path === '/api/health') {
       res.json({ app: 'trellis', identity, version: '1.0.0', lan })
@@ -121,7 +140,7 @@ export async function startServer(
     const vite = await createViteServer({
       root,
       configFile: path.join(root, 'vite.config.ts'),
-      server: { host, middlewareMode: true, ws: { server } },
+      server: { host, middlewareMode: true, ws: lan ? false : { server }, hmr: lan ? false : undefined },
       appType: 'custom'
     })
     closeVite = () => vite.close()
@@ -145,6 +164,7 @@ export async function startServer(
   const url = `http://localhost:${port}`
   console.log(`\nTrellis запущен: ${url}\nИнтерфейс и API работают вместе. Остановка: Control + C.\n`)
   printAddresses(port, lan)
+  if (lan && !options.lanPassword) console.log('Вход по Wi-Fi · trellis · пароль на этот запуск', lanPassword)
   if (options.open) openBrowser(url)
   let closing = false
   const close = async () => {

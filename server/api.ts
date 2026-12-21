@@ -22,12 +22,12 @@ const sidebarSections = [
   'today','weekly','goals','operations','analytics','calendar','notes','diary','flashcards',
   'habits','laundry','supplies','shifts','weights','sleep','measurements','meals','products','workouts','data'
 ]
-const sidebarSectionSet = new Set(sidebarSections)
+const sidebarSectionSet = new Set([...sidebarSections, 'private'])
 
 function sidebarOrderInput(raw: unknown) {
   if (
     !Array.isArray(raw) ||
-    raw.length !== sidebarSections.length ||
+    sidebarSections.some(key => !raw.includes(key)) ||
     raw.some((key) => typeof key !== 'string' || !sidebarSectionSet.has(key)) ||
     new Set(raw).size !== raw.length
   ) throw new Error('Некорректный порядок разделов.')
@@ -788,9 +788,16 @@ export function createApi(db: DB) {
   )
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
     const known = !error.code && !error.syscall
-    console.error(error.message)
+    if (error.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Слишком большой запрос. Уменьши вложения или проверь лимит сервера.' })
+      return
+    }
+    if (error.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Некорректный JSON.' })
+      return
+    }
     res
-      .status(error.type === 'entity.parse.failed' ? 400 : known ? 400 : 503)
+      .status(known ? 400 : 503)
       .json({
         error: known
           ? error.message

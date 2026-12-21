@@ -44,29 +44,33 @@ test('LAN listens outside loopback, serves UI and all APIs, and refuses cross-si
   let closed = 0
   const query: DB['query'] = async (sql) => { queries.push(sql); return { rows:[] } }
   const db = {query,connect:async () => ({query,release() {}}),end:async () => { closed++ }}
-  const running = await startServer(db,{dev:true,port,lan:true})
+  const running = await startServer(db,{dev:true,port,lan:true,lanPassword:'test-only'})
   assert.ok(running)
   try {
     assert.equal((running.server.address() as {address:string}).address,'0.0.0.0')
     // Use a real interface when discovery is allowed, otherwise verify the all-interface listener.
     const url = running.lanUrls[0] ?? running.url
-    const health = await fetch(url+'/api/health').then((r) => r.json())
+    if (url !== running.url) assert.equal((await fetch(url+'/api/export')).status,401)
+    const authenticated = (path: string, options: RequestInit = {}) => fetch(path,{
+      ...options, headers: {...options.headers, Authorization:'Basic ' + Buffer.from('trellis:test-only').toString('base64')}
+    })
+    const health = await authenticated(url+'/api/health').then((r) => r.json())
     assert.equal(health.lan,true)
-    assert.match(await fetch(url).then((r) => r.text()), /id="root"/)
-    const source = await fetch(url+'/src/main.tsx')
+    assert.match(await authenticated(url).then((r) => r.text()), /id="root"/)
+    const source = await authenticated(url+'/src/main.tsx')
     assert.equal(source.status,200)
     assert.match(source.headers.get('content-type')!, /javascript/)
     assert.match(await source.text(), /createRoot/)
     for (const path of ['/api/laundry/items','/api/supplies/items','/api/events','/api/diary']) {
-      assert.deepEqual(await fetch(url+path).then((r) => r.json()),[])
+      assert.deepEqual(await authenticated(url+path).then((r) => r.json()),[])
     }
     for (const path of ['/api/diary','/api/events','/api/expenses','/api/laundry/items','/api/supplies/purchases']) {
       const before = queries.length
-      const response = await fetch(url+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://unrelated.example'},body:'{}'})
+      const response = await authenticated(url+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://unrelated.example'},body:'{}'})
       assert.equal(response.status,403,path)
       assert.equal(queries.length,before,path)
     }
-    const response = await fetch(url+'/api/activity',{method:'POST',headers:{'Content-Type':'application/json',Origin:url},body:JSON.stringify({action:'navigate',section:'supplies'})})
+    const response = await authenticated(url+'/api/activity',{method:'POST',headers:{'Content-Type':'application/json',Origin:url},body:JSON.stringify({action:'navigate',section:'supplies'})})
     assert.equal(response.status,204)
     assert.equal(await startServer(db,{dev:false,port,lan:true}),null)
     assert.equal(closed,1)
