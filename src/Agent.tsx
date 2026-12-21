@@ -2,26 +2,32 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { voiceFile } from './audio'
 
-type Preview = {
-  id: string
-  text: string
-  issues: string[]
-  actions: { position: number; summary: string }[]
-}
+import { agentProgressType, type AgentPreview, type AgentStage } from '../shared/agent-progress'
+import { beginProgress, advanceProgress, finishProgress, readAgentPreview, type RunProgress, type Step } from './agent-progress'
+import { RecordingPanel, ProgressPanel, type CaptureState } from './AgentActivity'
+import { createVoiceAudioContext, startVoiceRecording, waveformBars } from './voice-recorder'
+import './agent.css'
+
 type RecordRow = { id: string; summary: string; created_at: string; undone_at: string | null }
 export default function Agent() {
   const [text, setText] = useState('')
-  const [preview, setPreview] = useState<Preview>()
+  const [preview, setPreview] = useState<AgentPreview>()
   const [selected, setSelected] = useState<number[]>([])
   const [history, setHistory] = useState<RecordRow[]>([])
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [recording, setRecording] = useState(false)
-  const recorder = useRef<MediaRecorder | null>(null)
+  const [capture, setCapture] = useState<CaptureState>()
+  const [openingMic, setOpeningMic] = useState(false)
+  const [progress, setProgress] = useState<RunProgress>()
+  const busyRef = useRef(false)
+  const recorder = useRef<ReturnType<typeof startVoiceRecording> | null>(null)
+  const pendingMeter = useRef<AudioContext | undefined>(undefined)
+  const processing = useRef<AbortController | null>(null)
   const mounted = useRef(false)
   const token = useRef('')
-  async function request<T>(path: string, data?: unknown): Promise<T> {
+  const recording = capture !== undefined
+  async function getToken() {
     if (!token.current)
       token.current = (
         await api<{ token: string }>('/api/agent/session', {
@@ -29,14 +35,16 @@ export default function Agent() {
           headers: { 'X-Trellis-Agent': 'browser' }
         })
       ).token
-    const audio = data instanceof Blob
+    return token.current
+  }
+  async function request<T>(path: string, data?: unknown): Promise<T> {
     return api<T>('/api/agent/' + path, {
       method: data ? 'POST' : 'GET',
       headers: {
-        Authorization: 'Bearer ' + token.current,
-        ...(data ? { 'Content-Type': audio ? 'audio/wav' : 'application/json' } : {})
+        Authorization: 'Bearer ' + await getToken(),
+        ...(data ? { 'Content-Type': 'application/json' } : {})
       },
-      body: audio ? data : JSON.stringify(data)
+      body: JSON.stringify(data)
     })
   }
   const refresh = async () => setHistory(await request<RecordRow[]>('history'))
@@ -45,15 +53,15 @@ export default function Agent() {
     void refresh().catch((e) => setError(e.message))
     return () => {
       mounted.current = false
-      const mic = recorder.current
-      if (mic) {
-        mic.onstop = null
-        if (mic.state !== 'inactive') mic.stop()
-        mic.stream.getTracks().forEach((t) => t.stop())
-      }
+      recorder.current?.cancel()
+      void pendingMeter.current?.close().catch(() => {})
+      pendingMeter.current = undefined
+      processing.current?.abort()
     }
   }, [])
   async function run(work: () => Promise<void>) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -61,9 +69,10 @@ export default function Agent() {
       await work()
     } catch (e) {
       token.current = ''
-      setError((e as Error).message)
+      if (mounted.current) setError((e as Error).message)
     } finally {
-      setBusy(false)
+      busyRef.current = false
+      if (mounted.current) setBusy(false)
     }
   }
   function discard() {
@@ -77,47 +86,100 @@ export default function Agent() {
   function analyze(audio?: Blob) {
     void run(async () => {
       discard()
-      const result = await request<Preview>('preview', audio ? await voiceFile(audio) : { text })
-      setPreview(result)
-      setText(result.text)
-      setSelected(result.actions.map((a) => a.position))
+      const controller = new AbortController()
+      processing.current = controller
+      const { signal } = controller
+      setProgress(beginProgress(!!audio))
+      const advance = (stage: Step, transcript?: string) => {
+        if (!mounted.current || signal.aborted) return
+        setProgress(p => p ? advanceProgress(p, stage, transcript) : p)
+        if (transcript !== undefined) setText(transcript)
+      }
+      try {
+        const body = audio ? await voiceFile(audio) : JSON.stringify({ text })
+        signal.throwIfAborted()
+        advance('sending')
+        const authorization = await getToken()
+        signal.throwIfAborted()
+        const response = await fetch('/api/agent/preview', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + authorization,
+            Accept: agentProgressType,
+            'Content-Type': audio ? 'audio/wav' : 'application/json'
+          },
+          body,
+          signal
+        })
+        const result = await readAgentPreview(response, (stage: AgentStage, transcript) => advance(stage, transcript))
+        signal.throwIfAborted()
+        if (!mounted.current) return
+        setPreview(result)
+        setText(result.text)
+        setSelected(result.actions.map((a) => a.position))
+        setProgress(p => p ? finishProgress(p, 'done') : p)
+      } catch (error) {
+        if (!mounted.current) return
+        const outcome = signal.aborted ? 'cancelled' : 'error'
+        setProgress(p => p ? finishProgress(p, outcome) : p)
+        if (!signal.aborted) throw error
+      } finally {
+        if (processing.current === controller) processing.current = null
+      }
     })
   }
   function record() {
-    if (recording) {
-      recorder.current?.stop()
-      return
-    }
+    if (recorder.current || busyRef.current) return
     void run(async () => {
-      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-        throw new Error('Микрофон недоступен. Выбери аудиофайл.')
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const stop = () => stream.getTracks().forEach((t) => t.stop())
-      if (!mounted.current) {
-        stop()
-        return
-      }
+      setOpeningMic(true)
+      const meter = createVoiceAudioContext()
+      pendingMeter.current = meter
       try {
-        const mic = new MediaRecorder(stream)
-        recorder.current = mic
-        const parts: Blob[] = []
-        mic.ondataavailable = (e) => parts.push(e.data)
-        mic.onstop = () => {
-          stop()
-          setRecording(false)
-          if (mounted.current) analyze(new Blob(parts, { type: mic.mimeType }))
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
+          throw new Error('Микрофон недоступен. Выбери аудиофайл.')
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        if (!mounted.current) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
         }
-        mic.start()
-        setRecording(true)
-        discard()
-        window.setTimeout(() => {
-          if (mic.state === 'recording') mic.stop()
-        }, 179000)
-      } catch (e) {
-        stop()
-        throw e
+        try {
+          setProgress(undefined)
+          discard()
+          recorder.current = startVoiceRecording(stream, {
+            onSample: (elapsed, level) => setCapture(previous => ({
+              elapsed,
+              available: level !== null,
+              levels: [...(previous?.levels ?? Array<number>(waveformBars).fill(0)).slice(1), level ?? 0]
+            })),
+            onFinish: (audio, error) => {
+              recorder.current = null
+              if (!mounted.current) return
+              setCapture(undefined)
+              if (error) setError(error)
+              if (audio) analyze(audio)
+            }
+          }, meter)
+          pendingMeter.current = undefined
+        } catch (error) {
+          stream.getTracks().forEach((t) => t.stop())
+          throw error
+        }
+      } finally {
+        if (pendingMeter.current === meter) {
+          void meter?.close().catch(() => {})
+          pendingMeter.current = undefined
+        }
+        if (mounted.current) setOpeningMic(false)
       }
     })
+  }
+  function cancelAnalysis() {
+    processing.current?.abort()
+    setProgress(p => p ? finishProgress(p, 'cancelled') : p)
+  }
+  function finishVoice() {
+    setCapture(p => p ? { ...p, sending: true } : p)
+    recorder.current?.send()
   }
   function confirmActions() {
     if (
@@ -134,6 +196,7 @@ export default function Agent() {
       })
       setNotice('Записано · ' + saved.length + '\n' + saved.map((s) => s.summary).join('\n'))
       setPreview(undefined)
+      setProgress(undefined)
       setText('')
       await refresh()
     })
@@ -166,18 +229,25 @@ export default function Agent() {
             placeholder="Сегодня вешу 73,4 кг. Потратил 600 рублей на продукты…"
             onChange={(e) => {
               setText(e.target.value)
+              setProgress(undefined)
               discard()
             }}
           />
         </label>
-        <div className="form-actions">
-          <button disabled={busy || recording || !text.trim()} onClick={() => analyze()}>
-            Разобрать текст
-          </button>
-          <button className="secondary" disabled={busy} onClick={record}>
-            {recording ? 'Остановить и разобрать' : 'Записать голос'}
-          </button>
-        </div>
+        {capture ? (
+          <RecordingPanel capture={capture} onSend={finishVoice} onCancel={() => recorder.current?.cancel()} />
+        ) : (
+          <div className="form-actions">
+            <button disabled={busy || !text.trim()} onClick={() => analyze()}>
+              Разобрать текст
+            </button>
+            <button className="secondary" disabled={busy} onClick={record}>
+              {openingMic ? 'Ожидаю микрофон…' : 'Записать голос'}
+            </button>
+          </div>
+        )}
+        {openingMic && <p role="status">Разреши доступ к микрофону в браузере.</p>}
+        {progress && <ProgressPanel progress={progress} onCancel={cancelAnalysis} />}
         <label>
           Или выбери аудио до 3 минут
           <input
@@ -195,7 +265,7 @@ export default function Agent() {
           Нужна локальная модель, для голоса также Whisper. Аудио и текст запроса Trellis не
           сохраняет в базе. Подтверждённые записи попадают в историю и резервную копию.
         </small>
-        {busy && <p role="status">Обрабатываю…</p>}
+        {busy && !openingMic && !progress && <p role="status">Выполняю действие…</p>}
         {error && (
           <p className="message error" role="alert">
             {error}
@@ -239,7 +309,7 @@ export default function Agent() {
               <button disabled={busy || !selected.length} onClick={confirmActions}>
                 Подтвердить · {selected.length}
               </button>
-              <button className="secondary" disabled={busy} onClick={discard}>
+              <button className="secondary" disabled={busy} onClick={() => { discard(); setProgress(undefined) }}>
                 Отмена
               </button>
             </div>

@@ -298,3 +298,79 @@ test('Weighed meals without a meal label use the food diary, aliases and trusted
     await db.end()
   }
 })
+
+test('Progress stream reports real stage boundaries, transcript, errors and cancellation without writes', async (t) => {
+  const db = await testDatabase()
+  await migrate(db)
+  const secret = randomBytes(32).toString('hex')
+  const transcript = 'Сегодня вес 73,4 кг'
+  let releaseSpeech!: () => void
+  let releaseModel!: () => void
+  const speechGate = new Promise<void>(resolve => { releaseSpeech = resolve })
+  const modelGate = new Promise<void>(resolve => { releaseModel = resolve })
+  let mode: 'gated' | 'error' | 'cancel' | 'normal' = 'gated'
+  let cancelled!: () => void
+  const aborted = new Promise<void>(resolve => { cancelled = resolve })
+  const app = express().use('/api/agent', agentApi(db, {
+    transcribe: async () => { if (mode === 'gated') await speechGate; return transcript },
+    interpret: async (_text, _today, signal) => {
+      if (mode === 'gated') await modelGate
+      if (mode === 'error') throw new Error('Модель недоступна.')
+      if (mode === 'cancel') await new Promise<void>((_, reject) => {
+        signal!.addEventListener('abort', () => { cancelled(); reject(new Error('cancelled')) }, { once: true })
+      })
+      return { actions: [weight] }
+    }
+  }, secret))
+  const { url, close } = await apiServer(app)
+  t.after(async () => { releaseSpeech(); releaseModel(); close(); await db.end() })
+  const { readAgentPreview } = await import('../src/agent-progress.js')
+  const { agentProgressType } = await import('../shared/agent-progress.js')
+  async function send(body: Blob | string, signal?: AbortSignal) {
+    return fetch(url + '/api/agent/preview', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + secret, Accept: agentProgressType,
+        'Content-Type': typeof body === 'string' ? 'application/json' : 'audio/wav' },
+      body, signal
+    })
+  }
+  const stages: string[] = []
+  const voice = await send(wav(new Float32Array(800)))
+  assert.match(voice.headers.get('content-type')!, /application\/x-ndjson/)
+  const preview = await readAgentPreview(voice, (stage, text) => {
+    stages.push(stage)
+    if (stage === 'transcribing') releaseSpeech()
+    if (stage === 'interpreting') {
+      assert.equal(text, transcript)
+      releaseModel()
+    }
+  })
+  assert.deepEqual(stages, ['transcribing', 'interpreting', 'preparing'])
+  assert.equal(preview.text, transcript)
+  assert.equal(preview.actions.length, 1)
+  assert.equal((await db.query('SELECT * FROM journal_entries')).rows.length, 0)
+  mode = 'error'
+  const failed = await send(JSON.stringify({ text: 'Тест ошибки' }))
+  const errorStages: string[] = []
+  await assert.rejects(readAgentPreview(failed, stage => errorStages.push(stage)), /Модель недоступна/)
+  assert.deepEqual(errorStages, ['interpreting'])
+  mode = 'cancel'
+  const controller = new AbortController()
+  const pending = await send(JSON.stringify({ text: 'Тест отмены' }), controller.signal)
+  await assert.rejects(readAgentPreview(pending, stage => {
+    if (stage === 'interpreting') controller.abort()
+  }))
+  await aborted
+  mode = 'normal'
+  // Client disconnect releases the single interpreter lock without creating a draft or writing data.
+  let retry: Response | undefined
+  for (let i = 0; i < 20; i++) {
+    retry = await send(JSON.stringify({ text: 'Тест повтора' }))
+    if (retry.status !== 429) break
+    await retry.text()
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const later = await readAgentPreview(retry!, () => {})
+  assert.equal(later.actions.length, 1)
+  assert.equal((await db.query('SELECT * FROM agent_actions')).rows.length, 0)
+})

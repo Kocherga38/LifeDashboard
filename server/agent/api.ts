@@ -8,6 +8,18 @@ import { prepare, type Action } from './actions.js'
 import { localModels, commandSchema, type Models } from './models.js'
 
 import { tables } from './schema.js'
+import { agentProgressType, type AgentProgressEvent, type AgentPreview } from '../../shared/agent-progress.js'
+
+function publicError(error: unknown) {
+  const e = error as { code?: string; type?: string; status?: number; message?: string }
+  if (e?.code === '23505') return { status: 409, error: 'Уже записано. Проверь журнал.' }
+  if (e?.type || e?.code || error instanceof TypeError) return {
+    status: e.status === 413 ? 413 : e.code ? 503 : 400,
+    error: e.code ? 'Не удалось сохранить данные. Проверь журнал и подключение.'
+      : 'Проверь формат и размер запроса.'
+  }
+  return { status: 400, error: e?.message || 'Не удалось обработать запрос.' }
+}
 
 async function undo(c: Queryable, id: string) {
   const row = (await c.query('SELECT * FROM agent_actions WHERE id=$1 FOR UPDATE', [uuid(id)]))
@@ -128,14 +140,32 @@ export function agentApi(
         return
       }
       interpreting = true
+      const streaming = req.get('Accept') === agentProgressType
+      const controller = new AbortController()
+      const signal = controller.signal
+      const disconnect = () => { if (!res.writableEnded) controller.abort() }
+      res.once('close', disconnect)
+      const emit = (event: AgentProgressEvent) => {
+        if (streaming && !signal.aborted && !res.destroyed) res.write(JSON.stringify(event) + '\n')
+      }
       try {
         const today = calendarDay()
         const audio = req.is('audio/wav')
         if (audio && !validWav(req.body)) throw new Error('Нужен WAV PCM 16 бит, моно, 16 кГц.')
-        const text = audio ? await models.transcribe(req.body) : req.body?.text
+        if (streaming) {
+          res.type(agentProgressType)
+          res.set('X-Accel-Buffering', 'no')
+          res.flushHeaders()
+        }
+        if (audio) emit({ type: 'stage', stage: 'transcribing' })
+        const text = audio ? await models.transcribe(req.body, signal) : req.body?.text
+        if (signal.aborted) return
         if (typeof text !== 'string' || !text.trim() || text.length > 5000)
           throw new Error('Введи до 5000 символов.')
-        const parsed = (await models.interpret(text, today)) as { actions: unknown[] }
+        emit({ type: 'stage', stage: 'interpreting', ...(audio ? { text } : {}) })
+        const parsed = (await models.interpret(text, today, signal)) as { actions: unknown[] }
+        if (signal.aborted) return
+        emit({ type: 'stage', stage: 'preparing' })
         if (
           !parsed ||
           !Array.isArray(parsed.actions) ||
@@ -156,6 +186,7 @@ export function agentApi(
           await db.query('SELECT position,summary FROM agent_actions WHERE message_key=$1', [key])
         ).rows
         for (const [position, raw] of parsed.actions.entries()) {
+          if (signal.aborted) return
           if (prior.some((p) => p.position === position)) {
             issues.push('№' + (position + 1) + ' · уже обработано. Для исправления измени запрос.')
             continue
@@ -173,6 +204,7 @@ export function agentApi(
             issues.push('№' + (position + 1) + ' · ' + (e as Error).message)
           }
         }
+        if (signal.aborted) return
         prune()
         const id = randomUUID()
         if (pending.size >= 32) pending.delete(pending.keys().next().value!)
@@ -180,13 +212,21 @@ export function agentApi(
           pending.set(id, { key, actions, expires: Date.now() + 600000 })
           setTimeout(() => pending.delete(id), 600000).unref()
         }
-        res.json({
-          id,
-          text,
-          issues,
+        const result: AgentPreview = {
+          id, text, issues,
           actions: actions.map(({ position, action }) => ({ position, summary: action.summary }))
-        })
+        }
+        if (streaming) {
+          emit({ type: 'result', preview: result })
+          res.end()
+        } else res.json(result)
+      } catch (error) {
+        if (signal.aborted) return
+        if (!streaming || !res.headersSent) throw error
+        emit({ type: 'error', error: publicError(error).error })
+        res.end()
       } finally {
+        res.off('close', disconnect)
         interpreting = false
       }
     }
@@ -229,21 +269,8 @@ export function agentApi(
     res.status(204).end()
   })
   const errors: ErrorRequestHandler = (e, _, res, _next) => {
-    if (e.code === '23505') {
-      res.status(409).json({ error: 'Уже записано. Проверь журнал.' })
-      return
-    }
-    if (e.type || e.code || e instanceof TypeError) {
-      res
-        .status(e.status === 413 ? 413 : e.code ? 503 : 400)
-        .json({
-          error: e.code
-            ? 'Не удалось сохранить данные. Проверь журнал и подключение.'
-            : 'Проверь формат и размер запроса.'
-        })
-      return
-    }
-    res.status(400).json({ error: e.message })
+    const { status, error } = publicError(e)
+    res.status(status).json({ error })
   }
   router.use(errors)
   return router

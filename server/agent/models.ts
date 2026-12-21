@@ -1,8 +1,8 @@
 import { currencies } from '../../shared/debts.js'
 
 export interface Models {
-  transcribe(audio: Buffer): Promise<string>
-  interpret(text: string, today: string): Promise<unknown>
+  transcribe(audio: Buffer, signal?: AbortSignal): Promise<string>
+  interpret(text: string, today: string, signal?: AbortSignal): Promise<unknown>
 }
 const str = { type: 'string', minLength: 1, maxLength: 200 }
 const num = { type: 'number', exclusiveMinimum: 0 }
@@ -62,13 +62,13 @@ export function localEndpoint(base: string, path: string) {
     throw new Error('В настройках модели нужен локальный HTTP-адрес с числовым IP и портом.')
   return new URL(path, u)
 }
-async function post(url: URL, body: string | FormData) {
+async function post(url: URL, body: string | FormData, signal?: AbortSignal) {
   try {
     const response = await fetch(url, {
       method: 'POST',
       body,
       redirect: 'error',
-      signal: AbortSignal.timeout(120000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000),
       headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}
     })
     if (!response.ok || !response.body) throw new Error()
@@ -90,20 +90,20 @@ async function post(url: URL, body: string | FormData) {
 }
 export function localModels(env: NodeJS.ProcessEnv = process.env): Models {
   return {
-    async transcribe(buffer) {
+    async transcribe(buffer, signal) {
       const form = new FormData()
       form.append('file', new Blob([new Uint8Array(buffer)], { type: 'audio/wav' }), 'voice.wav')
       form.append('language', 'ru')
       form.append('response_format', 'json')
       const data = await post(
         localEndpoint(env.TRELLIS_WHISPER_URL || 'http://127.0.0.1:8080', '/inference'),
-        form
+        form, signal
       )
       if (!data || typeof data.text !== 'string' || !data.text.trim())
         throw new Error('Речь не распознана.')
       return data.text.trim()
     },
-    async interpret(text, today) {
+    async interpret(text, today, signal) {
       const model = env.TRELLIS_MODEL || 'qwen3:8b'
       if (/cloud/i.test(model)) throw new Error('Выбери локальную модель.')
       const messages = [
@@ -131,7 +131,7 @@ export function localModels(env: NodeJS.ProcessEnv = process.env): Models {
           env.TRELLIS_LLM_URL || 'http://127.0.0.1:11434',
           compat ? '/v1/chat/completions' : '/api/chat'
         ),
-        JSON.stringify(request)
+        JSON.stringify(request), signal
       )
       try {
         return JSON.parse(compat ? response.choices[0].message.content : response.message.content)
