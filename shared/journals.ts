@@ -26,7 +26,7 @@ const nutrientFields: Field[] = nutrients.map((key, i) => ({
 // Здесь КБЖУ относится к целому блюду, а не к 100 граммам.
 export const manualMealFields: Field[] = [
   date,
-  { key: 'meal', label: 'Приём пищи', options: ['Завтрак', 'Обед', 'Ужин', 'Перекус'] },
+  { key: 'meal', label: 'Приём пищи', options: ['Завтрак', 'Обед', 'Ужин', 'Перекус', 'Не указан'] },
   { key: 'name', label: 'Название блюда' },
   ...nutrients.map((key, i) => ({
     optional: key === 'fiber',
@@ -96,7 +96,7 @@ export const journals: Record<Kind, { title: string; description: string; fields
     fields: [
       date,
       { key: 'time', label: 'Время', type: 'time', optional: true },
-      { key: 'meal', label: 'Приём пищи', options: ['Завтрак', 'Обед', 'Ужин', 'Перекус'] },
+      { key: 'meal', label: 'Приём пищи', options: ['Завтрак', 'Обед', 'Ужин', 'Перекус', 'Не указан'] },
       { key: 'name', label: 'Продукт' },
       { key: 'grams', label: 'Масса, г', type: 'number', min: 0.01, max: 100000 },
       ...nutrientFields,

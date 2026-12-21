@@ -1,7 +1,7 @@
-import { catalog } from '../../shared/catalog.js'
+import { matchFood } from './food.js'
 import { cents, loan, movement, remaining, type Debt } from '../../shared/debts.js'
 import { validateEntry, validDate } from '../../shared/journals.js'
-import { dayOffset } from '../../shared/nutrition.js'
+import { dayOffset, portion } from '../../shared/nutrition.js'
 import type { Queryable } from '../database.js'
 import { listDebts, lockDebt, saveDebt, savePayment } from '../debts.js'
 import { insertPlan } from '../planning-api.js'
@@ -58,16 +58,6 @@ function fields(raw: unknown) {
   }
   return record
 }
-async function matchFood(db: Queryable, name: string) {
-  const rows = (
-    await db.query(
-      "SELECT data FROM journal_entries WHERE kind='products' AND lower(data->>'name')=lower($1) LIMIT 2",
-      [name]
-    )
-  ).rows
-  if (rows.length > 1) throw new Error('Несколько продуктов с таким именем. Уточни название.')
-  return rows[0]?.data ?? catalog.find((c) => c.name?.toLowerCase() === name.toLowerCase())
-}
 function sameLoan(d: Debt) {
   return JSON.stringify([
     d.person,
@@ -111,29 +101,37 @@ export async function prepare(db: Queryable, raw: unknown, today: string): Promi
   }
   if (r.kind === 'meal') {
     const name = String(r.name).trim(),
-      meal = String(r.meal ?? '')
+      meal = String(r.meal ?? 'Не указан')
     if (r.grams !== undefined && Number(r.grams) > 100000) throw new Error('Уточни массу.')
-    if (!r.grams || !meal) {
-      const description = name + (r.grams ? ' · ' + r.grams + ' г' : '')
+    if (!r.grams) {
       return {
         table: 'meal_notes',
-        summary: label((meal || 'Еда') + ' · ' + description + ' · заметка без расчёта'),
-        apply: async (c) => (await insertPlan(c, 'meal-notes', { date, meal, description })).id
+        summary: label(meal + ' · ' + name + ' · заметка без массы и расчёта'),
+        apply: async (c) => (await insertPlan(c, 'meal-notes', { date, meal, description: name })).id
       }
     }
-    const product = await matchFood(db, name)
-    const entry = validateEntry('meals', { ...product, name, date, meal, grams: r.grams })
+    const match = await matchFood(db, name)
+    const product = match?.product
+    const source = product?.source || (product ? 'Свой справочник' : undefined)
+    const note = match?.approximate
+      ? 'Приблизительное сопоставление: «' + name + '» → «' + product?.name + '». Проверь вид и приготовление.'
+      : !product ? 'Состав неизвестен. Уточни вид продукта и приготовление.' : ''
+    const entry = validateEntry('meals', {
+      ...product, name: product?.name ?? name, date, meal, grams: r.grams,
+      ...(source ? { source } : {}), note
+    })
+    const fmt = (n: number) => Number(n.toFixed(2)).toLocaleString('ru-RU')
+    const measures = [['kcal', 'ккал'], ['protein', 'Б'], ['fat', 'Ж'], ['carbs', 'У'], ['fiber', 'клетчатка']]
+      .flatMap(([key, unit]) => {
+        const n = portion(entry, key)
+        return n === null ? [] : [key === 'kcal' ? fmt(n) + ' ккал' : unit + ' ' + fmt(n) + ' г']
+      })
     return {
       table: 'journal_entries',
-      summary: label(
-        meal +
-          ' · ' +
-          name +
-          ' · ' +
-          r.grams +
-          ' г · ' +
-          (product?.source || (product ? 'свой справочник' : 'состав неизвестен'))
-      ),
+      summary: label(meal + ' · ' + name + ' · ' + r.grams + ' г · ' +
+        (match?.approximate ? '≈ ' + product?.name + ' · ' : '') +
+        (measures.length ? measures.join(', ') : 'состав неизвестен') +
+        (source ? ' · ' + source : ' · уточни продукт и приготовление')),
       apply: async (c) => (await insertEntry(c, 'meals', entry)).id
     }
   }
