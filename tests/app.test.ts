@@ -226,6 +226,9 @@ test('Миграции, API, выгрузка и сохранение после
     const reversedSidebar = [...defaultSidebar.body.order].reverse()
     assert.deepEqual((await request('/api/sidebar-order', 'PUT', { order: reversedSidebar })).body.order, reversedSidebar)
     assert.deepEqual((await request('/api/sidebar-order')).body.order, reversedSidebar)
+    const extended = ['agent','private',...reversedSidebar]
+    assert.equal((await request('/api/sidebar-order','PUT',{order:extended})).status,200)
+    assert.deepEqual((await request('/api/sidebar-order')).body.order,extended)
     assert.equal((await request('/api/sidebar-order', 'PUT', { order: ['today', 'today'] })).status, 400)
     assert.equal((await request('/api/budgets?month=2026-09')).body[0].amount, 500)
     const foreign = await fetch(url + '/api/expenses', {

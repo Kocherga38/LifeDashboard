@@ -1,3 +1,4 @@
+import { agentApi } from './agent/api.js'
 import express from 'express'
 import { createServer } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -89,6 +90,7 @@ export async function startServer(
     }
     next()
   })
+  app.use('/api/agent', agentApi(db))
   app.use(createPersonalApi(db))
   app.use(createPlanningApi(db))
   app.use(createMealTemplatesApi(db))

@@ -20,12 +20,14 @@ import type { Kind } from '../shared/journals'
 import './analytics.css'
 import './private-vault.css'
 import './journals.css'
+const Agent = lazy(() => import('./Agent'))
 const Analytics = lazy(() => import('./Analytics'))
 const Journal = lazy(() => import('./Journal'))
-type Tab = 'today' | 'weekly' | 'goals' | 'operations' | 'analytics' | 'calendar' | 'notes' | 'diary' | 'flashcards' | 'habits' | 'laundry' | 'supplies' | 'sleep' | 'data' | 'private' | Kind
+type Tab = 'agent' | 'today' | 'weekly' | 'goals' | 'operations' | 'analytics' | 'calendar' | 'notes' | 'diary' | 'flashcards' | 'habits' | 'laundry' | 'supplies' | 'sleep' | 'data' | 'private' | Kind
 type TabItem = { key: Tab; label: string; icon: string }
 const tabs: TabItem[] = [
   { key: 'today', label: 'Сегодня', icon: '●' },
+  { key: 'agent', label: 'Ассистент', icon: '◉' },
   { key: 'weekly', label: 'Обзор недели', icon: '◎' },
   { key: 'goals', label: 'Цели', icon: '✳' },
   { key: 'operations', label: 'Операции', icon: '↗' },
@@ -57,6 +59,10 @@ function tabsInOrder(order: string[]) {
     ordered.push(item)
   }
   for (const item of tabs) if (!ordered.some((entry) => entry.key === item.key)) ordered.push(item)
+  if (!order.includes('agent')) {
+    const assistant = ordered.splice(ordered.findIndex(item => item.key === 'agent'), 1)[0]
+    ordered.splice(1, 0, assistant)
+  }
   return ordered
 }
 
@@ -186,6 +192,8 @@ export default function App() {
           >
             {tab === 'today' ? (
               <Today onNavigate={(next) => { if (next === 'goals') setGoalMonth(today().slice(0, 7)); setTab(next) }} />
+            ) : tab === 'agent' ? (
+              <Agent />
             ) : tab === 'weekly' ? (
               <WeeklyReview onNavigate={(month) => { setGoalMonth(month); setTab('goals') }} />
             ) : tab === 'goals' ? (

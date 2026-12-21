@@ -4,7 +4,7 @@ import { validDate } from '../shared/journals.js'
 
 // One registry for both backup routes and history coverage.
 export const dataTables = [
-  'debts', 'debt_payments', 'expenses', 'operation_categories', 'operation_templates', 'budgets', 'journal_entries', 'meal_templates',
+  'agent_actions', 'debts', 'debt_payments', 'expenses', 'operation_categories', 'operation_templates', 'budgets', 'journal_entries', 'meal_templates',
   'sleep_entries', 'tasks', 'task_occurrences', 'note_folders', 'notes', 'diary_entries',
   'laundry_items', 'laundry_washes', 'supply_items', 'supply_purchases',
   'flashcards', 'habits', 'habit_marks', 'personal_goals', 'monthly_goals', 'app_settings',
@@ -92,7 +92,7 @@ export async function exportData(db: DB) {
   } finally { client.release() }
 }
 
-const sections = new Set(['today','weekly','goals','operations','analytics','calendar','notes','diary',
+const sections = new Set(['agent','today','weekly','goals','operations','analytics','calendar','notes','diary',
   'flashcards','habits','laundry','supplies','shifts','weights','sleep','measurements','meals','products','workouts','data'])
 
 export function createActivityApi(db: DB) {

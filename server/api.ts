@@ -1,3 +1,4 @@
+import {insertEntry,insertOperation,operationInput,operationFields,serial,textValid,amountValid} from './records.js'
 import { nutritionApi } from './nutrition.js'
 import { debtApi } from './debts.js'
 import express from 'express'
@@ -9,22 +10,16 @@ import { defaultOperationCategories } from '../shared/operationCategories.js'
 import { createActivityApi, exportData, recordExport } from './activity-log.js'
 import { createHouseholdApi } from './household-api.js'
 
-const operationFields = `id,title,amount,category,type,subcategory,counterparty,note,to_char(operation_date,'YYYY-MM-DD') AS date`
 const budgetFields = `id,category,amount,to_char(month,'YYYY-MM') AS month`
 const templateFields = `id,title,amount,category,type,subcategory,counterparty,note,template_kind AS "templateKind",recurrence,to_char(next_date,'YYYY-MM-DD') AS "nextDate"`
-const serial = (r: Record<string, unknown>) => ({ ...r, amount: Number(r.amount) })
 const idValid = (s: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)
 const monthValid = (s: unknown): s is string =>
   typeof s === 'string' && /^\d{4}-\d{2}$/.test(s) && validDate(`${s}-01`)
-const textValid = (s: unknown, max = 100): s is string =>
-  typeof s === 'string' && !!s.trim() && s.length <= max
-const amountValid = (n: unknown): n is number =>
-  typeof n === 'number' && Number.isFinite(n) && n >= 0.01 && n <= 999999999.99
 const sidebarSections = [
   'today','weekly','goals','operations','analytics','calendar','notes','diary','flashcards',
   'habits','laundry','supplies','shifts','weights','sleep','measurements','meals','products','workouts','data'
 ]
-const sidebarSectionSet = new Set([...sidebarSections, 'private'])
+const sidebarSectionSet = new Set([...sidebarSections, 'private', 'agent'])
 
 function sidebarOrderInput(raw: unknown) {
   if (
@@ -89,31 +84,6 @@ function occursOn(row: Record<string, any>, date: string) {
     return value.map(Number).includes(mondayIndex(date))
   }
   return date === start
-}
-function operationInput(raw: unknown) {
-  const b = raw as Record<string, unknown> | null
-  if (
-    !b ||
-    !textValid(b.title) ||
-    !textValid(b.category) ||
-    !amountValid(b.amount) ||
-    !validDate(b.date) ||
-    !['expense', 'income'].includes(String(b.type))
-  )
-    throw new Error('Проверь название, сумму, категорию, тип и дату.')
-  for (const key of ['note', 'counterparty', 'subcategory'])
-    if (b[key] !== undefined && (typeof b[key] !== 'string' || (b[key] as string).length > 5000))
-      throw new Error('Слишком длинный комментарий или реквизиты.')
-  return {
-    title: b.title.trim(),
-    category: b.category.trim(),
-    amount: b.amount,
-    date: b.date,
-    type: String(b.type),
-    note: String(b.note ?? ''),
-    subcategory: String(b.subcategory ?? ''),
-    counterparty: String(b.counterparty ?? '')
-  }
 }
 function templateInput(raw: unknown) {
   const operation = operationInput({ ...(raw as object), date: '2000-01-01' })
@@ -194,22 +164,7 @@ export function createApi(db: DB) {
     )
   )
   app.post('/api/expenses', async (req, res) => {
-    const b = operationInput(req.body)
-    const r = await db.query(
-      `INSERT INTO expenses(id,title,amount,category,type,operation_date,subcategory,counterparty,note) VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9) RETURNING ${operationFields}`,
-      [
-        randomUUID(),
-        b.title,
-        b.amount.toFixed(2),
-        b.category,
-        b.type,
-        b.date,
-        b.subcategory,
-        b.counterparty,
-        b.note
-      ]
-    )
-    res.status(201).json(serial(r.rows[0]))
+    res.status(201).json(await insertOperation(db,req.body))
   })
   app.put('/api/expenses/:id', async (req, res) => {
     const id = String(req.params.id)
@@ -404,14 +359,7 @@ export function createApi(db: DB) {
   app.post('/api/journal/:kind', async (req, res) => {
     const kind = String(req.params.kind)
     if (!isKind(kind)) throw new Error('Неизвестный раздел.')
-    const data = validateEntry(kind, req.body)
-    const id = randomUUID()
-    await db.query(`INSERT INTO journal_entries(id,kind,data) VALUES($1,$2,$3::jsonb)`, [
-      id,
-      kind,
-      JSON.stringify(data)
-    ])
-    res.status(201).json({ ...data, id })
+    res.status(201).json(await insertEntry(db,kind,req.body))
   })
   app.put('/api/journal/:kind/:id', async (req, res) => {
     const kind = String(req.params.kind),

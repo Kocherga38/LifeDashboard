@@ -104,3 +104,17 @@
 .composition-details .feature-grid {
   margin: 12px 0;
 }
+.feature-panel .agent-choice {
+  display: flex;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.feature-panel .agent-choice input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--lime);
+}

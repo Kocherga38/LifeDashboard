@@ -1,3 +1,4 @@
+import { migrateAgent } from './agent/api.js'
 import { migrateDebts } from './debts.js'
 import pg from 'pg'
 import { userInfo } from 'node:os'
@@ -236,6 +237,7 @@ export async function migrate(db: DB) {
     await client.query(`CREATE TABLE IF NOT EXISTS weekly_reflections(week_start DATE PRIMARY KEY,wins TEXT NOT NULL DEFAULT '',friction TEXT NOT NULL DEFAULT '',next_step TEXT NOT NULL DEFAULT '')`)
     await migrateHousehold(client)
     await migrateDebts(client)
+    await migrateAgent(client)
     await installActivityLog(client)
     await client.query('COMMIT')
   } catch (e) {
