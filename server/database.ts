@@ -1,5 +1,5 @@
-import { migrateAgent } from './agent/api.js'
-import { migrateDebts } from './debts.js'
+import { migrateAgent } from './agent/schema.js'
+import { migrateDebts } from './debt-schema.js'
 import pg from 'pg'
 import { userInfo } from 'node:os'
 import { installActivityLog } from './activity-log.js'

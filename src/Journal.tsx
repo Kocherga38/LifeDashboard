@@ -1,8 +1,6 @@
 import Nutrition from './Nutrition'
 import { extras } from '../shared/nutrition'
 import { catalog, uniqueProducts } from '../shared/catalog'
-const detailKeys = [...extras.map(m=>m.key),'source']
-const detailValues = (r: Record<string,unknown>)=>Object.fromEntries(detailKeys.map(key=>[key,String(r[key]??'')]))
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -21,6 +19,8 @@ import { api, today, money, num } from './api'
 import MealNotes, {type Note} from './MealNotes'
 import MealTemplates from './MealTemplates'
 
+const detailKeys = [...extras.map(m=>m.key),'source']
+const detailValues = (r: Record<string,unknown>)=>Object.fromEntries(detailKeys.map(key=>[key,String(r[key]??'')]))
 const value = (entry: Entry, key: string) => Number(entry[key] ?? 0)
 const sets = (entry: Entry) => (Array.isArray(entry.sets) ? (entry.sets as number[]) : [])
 const reps = (entry: Entry) => sets(entry).reduce((a, b) => a + b, 0)

@@ -206,6 +206,16 @@ test('Voice preview, explicit confirmation, atomic writes, duplicate protection 
   await send('confirm', { ...payload, positions: [0, 8] }, 400)
   assert.deepEqual(await send('history'), [])
   assert.equal((await db.query('SELECT * FROM expenses')).rows.length, 0)
+  await db.query(`CREATE FUNCTION refuse_agent_test() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'injected database error'; END; $$ LANGUAGE plpgsql`)
+  await db.query(
+    'CREATE TRIGGER refuse_agent BEFORE INSERT ON debts FOR EACH ROW EXECUTE FUNCTION refuse_agent_test()'
+  )
+  await send('confirm', payload, 503)
+  assert.deepEqual(await send('history'), [])
+  assert.equal((await db.query('SELECT * FROM expenses')).rows.length, 0)
+  assert.equal((await db.query('SELECT * FROM journal_entries')).rows.length, 0)
+  await db.query('DROP TRIGGER refuse_agent ON debts')
   const saved = await send('confirm', payload, 201)
   await send('confirm', payload, 400)
   await send('confirm', { ...payload, id: duplicate.id }, 409)
