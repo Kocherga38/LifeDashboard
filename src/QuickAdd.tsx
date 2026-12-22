@@ -1,14 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, today } from './api'
 import './planning.css'
+import { X, Wallet, Utensils, ListTodo, Moon, BookOpen } from 'lucide-react'
 
-type Kind = 'expense' | 'meal' | 'task' | 'sleep' | 'diary'
-const labels: Record<Kind, string> = { expense: 'Расход', meal: 'Еда', task: 'Задача', sleep: 'Сон', diary: 'Мысль' }
+export type QuickKind = 'expense' | 'meal' | 'task' | 'sleep' | 'diary'
+const labels: Record<QuickKind, string> = { expense: 'Расход', meal: 'Еда', task: 'Задача', sleep: 'Сон', diary: 'Мысль' }
 const initial = () => ({ date: today(), title: '', amount: '', category: 'Продукты', meal: '', content: '', sleptAt: '', wokeAt: '', note: '', dream: '' })
-export default function QuickAdd({ onSaved }: { onSaved: () => void }) {
-  const [open, setOpen] = useState(false)
-  const [kind, setKind] = useState<Kind>('expense')
+const symbols = { expense: Wallet, meal: Utensils, task: ListTodo, sleep: Moon, diary: BookOpen }
+export default function QuickAdd({ onSaved, initialKind, onClose }: {
+  onSaved: () => void; initialKind: QuickKind; onClose: () => void
+}) {
+  const modal = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = modal.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  const [kind, setKind] = useState<QuickKind>(initialKind)
   const [form, setForm] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -31,9 +40,19 @@ export default function QuickAdd({ onSaved }: { onSaved: () => void }) {
     } catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
-  return <section className="card quick-add">
-    <div className="section-heading"><div><span className="kicker">ОДНИМ ДВИЖЕНИЕМ</span><h2>Быстрая запись</h2></div><button className="secondary" onClick={() => setOpen(!open)}>{open ? 'Свернуть' : '+ Добавить'}</button></div>
-    {open && <><div className="quick-add-tabs" role="group" aria-label="Что добавить">{(Object.keys(labels) as Kind[]).map((x) => <button key={x} className={kind === x ? 'active' : 'secondary'} onClick={() => { setKind(x); setError(''); setNotice('') }}>{labels[x]}</button>)}</div>
+  return <dialog ref={modal} className="quick-add" aria-labelledby="quick-title"
+    onCancel={event => { event.preventDefault(); if (!busy) onClose() }}>
+    <div className="section-heading"><h2 id="quick-title">Быстрая запись</h2>
+      <button className="icon-button" disabled={busy} onClick={onClose} aria-label="Закрыть"><X size={20}/></button>
+    </div>
+    <div className="quick-add-tabs" role="group" aria-label="Что добавить">
+      {(Object.keys(labels) as QuickKind[]).map((x) => {
+        const Icon = symbols[x]
+        return <button key={x} className={kind === x ? 'active' : 'secondary'} disabled={busy}
+          aria-pressed={kind === x} onClick={() => { setKind(x); setError(''); setNotice('') }}>
+          <Icon size={17}/>{labels[x]}</button>
+      })}
+    </div>
       <form onSubmit={(e) => void save(e)}>
         {kind !== 'sleep' && <label>Дата<input required type="date" value={form.date} onChange={(e) => field('date', e.target.value)} /></label>}
         {(kind === 'expense' || kind === 'task') && <label>Название<input required maxLength={100} value={form.title} onChange={(e) => field('title', e.target.value)} placeholder={kind === 'task' ? 'Что сделать?' : 'Что купил?'} /></label>}
@@ -42,7 +61,7 @@ export default function QuickAdd({ onSaved }: { onSaved: () => void }) {
         {kind === 'sleep' && <><div className="planning-fields"><label>Лёг<input required type="datetime-local" value={form.sleptAt} onChange={(e) => field('sleptAt', e.target.value)} /></label><label>Проснулся<input required type="datetime-local" value={form.wokeAt} onChange={(e) => field('wokeAt', e.target.value)} /></label></div><label>Как спалось<input maxLength={5000} value={form.note} onChange={(e) => field('note', e.target.value)} /></label><label>Что приснилось, если помнишь<textarea maxLength={10000} value={form.dream} onChange={(e) => field('dream', e.target.value)} /></label></>}
         {kind === 'diary' && <><label>Заголовок, если нужен<input maxLength={200} value={form.title} onChange={(e) => field('title', e.target.value)} /></label><label>Мысль<textarea required value={form.content} onChange={(e) => field('content', e.target.value)} /></label></>}
         <button disabled={busy}>{busy ? 'Сохраняю…' : 'Сохранить'}</button>
-      </form></>}
+      </form>
     {error && <p className="message error" role="alert">{error}</p>}{notice && <p className="message success" role="status">{notice}</p>}
-  </section>
+  </dialog>
 }

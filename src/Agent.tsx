@@ -1,3 +1,4 @@
+import { Mic, Send, Paperclip, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api'
 import { voiceFile } from './audio'
@@ -232,7 +233,7 @@ export default function Agent() {
     })
   }
   return (
-    <main>
+    <main className="assistant-view">
       <header>
         <div>
           <p className="eyebrow">ЛОКАЛЬНЫЙ ВВОД</p>
@@ -240,7 +241,7 @@ export default function Agent() {
           <p className="muted">Расскажи о дне. Перед записью проверь каждое действие.</p>
         </div>
       </header>
-      <section className="card feature-panel">
+      <section className="card feature-panel assistant-input">
         <label>
           Сообщение
           <textarea
@@ -259,34 +260,31 @@ export default function Agent() {
         {capture ? (
           <RecordingPanel capture={capture} onSend={finishVoice} onCancel={() => recorder.current?.cancel()} />
         ) : (
-          <div className="form-actions">
+          <div className="form-actions assistant-controls">
             <button disabled={busy || !text.trim()} onClick={() => analyze()}>
-              Разобрать текст
+              <Send size={16}/>Разобрать текст
             </button>
             <button className="secondary" disabled={busy} onClick={record}>
-              {openingMic ? 'Ожидаю микрофон…' : 'Записать голос'}
+              <Mic size={17}/>{openingMic ? 'Ожидаю микрофон…' : 'Записать голос'}
             </button>
+            <label className="attach-audio">
+              <Paperclip size={16}/>Аудио до 3 минут
+              <input
+                type="file"
+                accept="audio/*"
+                disabled={busy || recording}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) analyze(file)
+                }}
+              />
+            </label>
           </div>
         )}
         {openingMic && <p role="status">Разреши доступ к микрофону в браузере.</p>}
         {progress && <ProgressPanel progress={progress} onCancel={cancelAnalysis} />}
-        <label>
-          Или выбери аудио до 3 минут
-          <input
-            type="file"
-            accept="audio/*"
-            disabled={busy || recording}
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.target.value = ''
-              if (file) analyze(file)
-            }}
-          />
-        </label>
-        <small>
-          Нужна локальная модель, для голоса также Whisper. Аудио и текст запроса Trellis не
-          сохраняет в базе. Журнал разбора временно хранится в памяти. Подтверждённые записи попадают в историю и резервную копию.
-        </small>
+        <small className="assistant-privacy"><ShieldCheck size={16}/>Разбор на этом компьютере. В историю и резервную копию попадают только подтверждённые записи.</small>
         {busy && !openingMic && !progress && <p role="status">Выполняю действие…</p>}
         {error && (
           <p className="message error" role="alert">

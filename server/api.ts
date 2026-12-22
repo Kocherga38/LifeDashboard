@@ -698,7 +698,7 @@ export function createApi(db: DB) {
       ? value.filter((key): key is string => typeof key === 'string' && sidebarSectionSet.has(key))
       : []
     const unique = [...new Set(saved)]
-    res.json({ order: [...unique, ...sidebarSections.filter((key) => !unique.includes(key))] })
+    res.json({ order: [...unique, ...sidebarSections.filter((key) => !unique.includes(key))], custom: unique.length > 0 })
   })
   app.put('/api/sidebar-order', async (req, res) => {
     const order = sidebarOrderInput(req.body?.order)

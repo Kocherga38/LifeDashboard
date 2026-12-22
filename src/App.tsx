@@ -1,5 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
+import {
+  Sun, Sparkles, ChartNoAxesColumn, Target, Wallet, ChartPie, CalendarDays, StickyNote,
+  BookOpen, Layers, CircleCheckBig, WashingMachine, Package, BriefcaseBusiness, Scale,
+  Moon, Ruler, Utensils, Apple, Dumbbell, Database, LockKeyhole, Search, SlidersHorizontal,
+  Menu, X, PanelLeftClose, PanelLeftOpen, GripVertical, Check, ChevronRight, ArrowUp, ArrowDown,
+  type LucideIcon
+} from 'lucide-react'
 import Operations from './Operations'
 import DataPage from './DataPage'
 import Calendar from './Calendar'
@@ -24,33 +31,34 @@ const Agent = lazy(() => import('./Agent'))
 const Analytics = lazy(() => import('./Analytics'))
 const Journal = lazy(() => import('./Journal'))
 type Tab = 'agent' | 'today' | 'weekly' | 'goals' | 'operations' | 'analytics' | 'calendar' | 'notes' | 'diary' | 'flashcards' | 'habits' | 'laundry' | 'supplies' | 'sleep' | 'data' | 'private' | Kind
-type TabItem = { key: Tab; label: string; icon: string }
+type TabItem = { key: Tab; label: string; icon: LucideIcon; group?: string }
 const tabs: TabItem[] = [
-  { key: 'today', label: 'Сегодня', icon: '●' },
-  { key: 'agent', label: 'Ассистент', icon: '◉' },
-  { key: 'weekly', label: 'Обзор недели', icon: '◎' },
-  { key: 'goals', label: 'Цели', icon: '✳' },
-  { key: 'operations', label: 'Операции', icon: '↗' },
-  { key: 'analytics', label: 'Аналитика', icon: '◷' },
-  { key: 'calendar', label: 'Календарь', icon: '□' },
-  { key: 'notes', label: 'Заметки', icon: '≡' },
-  { key: 'diary', label: 'Дневник', icon: '✦' },
-  { key: 'flashcards', label: 'Карточки', icon: '◫' },
-  { key: 'habits', label: 'Трекер', icon: '✓' },
-  { key: 'laundry', label: 'Стирка', icon: '◌' },
-  { key: 'supplies', label: 'Запасы', icon: '▧' },
-  { key: 'shifts', label: 'Смены', icon: '▦' },
-  { key: 'weights', label: 'Вес', icon: '↝' },
-  { key: 'sleep', label: 'Сон', icon: '☾' },
-  { key: 'measurements', label: 'Замеры', icon: '↔' },
-  { key: 'meals', label: 'Питание', icon: '◒' },
-  { key: 'products', label: 'Продукты', icon: '▤' },
-  { key: 'workouts', label: 'Тренировки', icon: '⌁' },
-  { key: 'data', label: 'Данные', icon: '⇣' },
-  { key: 'private', label: 'Приватное', icon: '♢' }
+  { key: 'today', label: 'Сегодня', icon: Sun, group: 'Главное' },
+  { key: 'agent', label: 'Ассистент', icon: Sparkles },
+  { key: 'calendar', label: 'Календарь', icon: CalendarDays },
+  { key: 'weekly', label: 'Обзор недели', icon: ChartNoAxesColumn },
+  { key: 'goals', label: 'Цели', icon: Target },
+  { key: 'habits', label: 'Трекер', icon: CircleCheckBig },
+  { key: 'notes', label: 'Заметки', icon: StickyNote, group: 'Личное' },
+  { key: 'diary', label: 'Дневник', icon: BookOpen },
+  { key: 'flashcards', label: 'Карточки', icon: Layers },
+  { key: 'operations', label: 'Операции', icon: Wallet, group: 'Финансы и работа' },
+  { key: 'analytics', label: 'Аналитика', icon: ChartPie },
+  { key: 'shifts', label: 'Смены', icon: BriefcaseBusiness },
+  { key: 'sleep', label: 'Сон', icon: Moon, group: 'Здоровье' },
+  { key: 'weights', label: 'Вес', icon: Scale },
+  { key: 'measurements', label: 'Замеры', icon: Ruler },
+  { key: 'meals', label: 'Питание', icon: Utensils },
+  { key: 'products', label: 'Продукты', icon: Apple },
+  { key: 'workouts', label: 'Тренировки', icon: Dumbbell },
+  { key: 'laundry', label: 'Стирка', icon: WashingMachine, group: 'Дом' },
+  { key: 'supplies', label: 'Запасы', icon: Package },
+  { key: 'data', label: 'Данные', icon: Database, group: 'Система' },
+  { key: 'private', label: 'Приватное', icon: LockKeyhole }
 ]
 
-function tabsInOrder(order: string[]) {
+function tabsInOrder(order: string[], custom: boolean) {
+  if (!custom) return tabs
   const byKey = new Map<Tab, TabItem>(tabs.map((item) => [item.key, item]))
   const ordered: TabItem[] = []
   for (const key of order) {
@@ -71,9 +79,43 @@ export default function App() {
   const [goalMonth, setGoalMonth] = useState(() => today().slice(0, 7))
   const [orderedTabs, setOrderedTabs] = useState(tabs)
   const [ordering, setOrdering] = useState(false)
+  const [rail, setRail] = useState(false)
+  const [query, setQuery] = useState('')
+  const [saving, setSaving] = useState(false)
+  const search = useRef<HTMLInputElement>(null)
+  const menu = useRef<HTMLElement>(null)
   const [navigationOpen, setNavigationOpen] = useState(false)
   const [draggedTab, setDraggedTab] = useState<Tab | null>(null)
   const [orderError, setOrderError] = useState('')
+  const matches = orderedTabs.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()))
+  const grouped = !ordering && !query && orderedTabs.every((item, index) => item.key === tabs[index].key)
+  function navigate(next: Tab) {
+    if (next === 'goals') setGoalMonth(today().slice(0, 7))
+    setTab(next)
+    setNavigationOpen(false)
+    setQuery('')
+  }
+  useEffect(() => {
+    window.scrollTo(0, 0)
+    menu.current?.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'})
+  }, [tab, navigationOpen])
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (document.querySelector('dialog[open]')) return
+      if ((event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
+        event.preventDefault()
+        setRail(false)
+        setNavigationOpen(true)
+        setOrdering(false)
+        requestAnimationFrame(() => { search.current?.focus(); search.current?.select() })
+      } else if (event.key === 'Escape') {
+        if (query) setQuery('')
+        else { setNavigationOpen(false); setOrdering(false); search.current?.blur() }
+      }
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  }, [query])
   const lastRecordedTab = useRef<Tab | null>(null)
 
   useEffect(() => {
@@ -88,22 +130,26 @@ export default function App() {
 
   useEffect(() => {
     let alive = true
-    api<{ order: string[] }>('/api/sidebar-order')
-      .then(({ order }) => alive && setOrderedTabs(tabsInOrder(order)))
+    api<{ order: string[]; custom?: boolean }>('/api/sidebar-order')
+      .then(({ order, custom }) => alive && setOrderedTabs(tabsInOrder(order, custom ?? true)))
       .catch((error) => alive && setOrderError(error.message))
     return () => { alive = false }
   }, [])
 
   async function dropTab(event: DragEvent, target: Tab) {
     event.preventDefault()
-    if (!draggedTab || draggedTab === target) return
+    if (draggedTab) await moveTab(draggedTab, target)
+  }
+  async function moveTab(source: Tab, target: Tab) {
+    if (saving || source === target) return
     const before = orderedTabs
     const next = [...orderedTabs]
-    const fromIndex = next.findIndex((item) => item.key === draggedTab)
+    const fromIndex = next.findIndex((item) => item.key === source)
     const targetIndex = next.findIndex((item) => item.key === target)
     if (fromIndex < 0 || targetIndex < 0) return
     const [moved] = next.splice(fromIndex, 1)
     next.splice(targetIndex, 0, moved)
+    setSaving(true)
     setOrderedTabs(next)
     setDraggedTab(null)
     setOrderError('')
@@ -116,43 +162,38 @@ export default function App() {
     } catch (error) {
       setOrderedTabs(before)
       setOrderError((error as Error).message)
-    }
+    } finally { setSaving(false) }
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${rail ? 'rail' : ''}`}>
       <aside className={`sidebar ${navigationOpen ? 'navigation-open' : ''}`}>
         <div className="brand">
-          <span className="brand-symbol" aria-hidden="true">
-            <svg viewBox="0 0 48 48" fill="none">
-              <path d="M9 38V10M24 38V10M39 38V10M9 16C15 16 18 22 24 22S33 16 39 16M9 31C15 31 18 25 24 25S33 31 39 31" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
-              <circle cx="9" cy="10" r="3" fill="currentColor" /><circle cx="24" cy="10" r="3" fill="currentColor" /><circle cx="39" cy="10" r="3" fill="currentColor" />
-            </svg>
-          </span>
-          <span className="brand-copy"><strong>Trellis</strong><small>Личная система</small></span>
+          <img width="34" height="34" src="/favicon.svg" alt="" />
+          <strong>Trellis</strong>
+          <button className="rail-button" title={rail ? 'Развернуть меню' : 'Свернуть меню'}
+            onClick={() => { setRail(!rail); setOrdering(false); setQuery('') }}>
+            {rail ? <PanelLeftOpen /> : <PanelLeftClose />}
+          </button>
         </div>
-        <button
-          className="sidebar-menu-toggle"
-          aria-expanded={navigationOpen}
-          aria-controls="app-navigation"
-          onClick={() => setNavigationOpen((value) => !value)}
-        >
-          {navigationOpen ? 'Закрыть разделы' : `Разделы · ${tabs.find((item) => item.key === tab)?.label}`}
+        <button className="sidebar-menu-toggle" aria-expanded={navigationOpen} aria-controls="app-navigation"
+          onClick={() => { setNavigationOpen(!navigationOpen); setQuery('') }}>
+          {navigationOpen ? <X /> : <Menu />} {navigationOpen ? 'Закрыть' : 'Разделы'}
         </button>
-        <div className="sidebar-section-label">ПРОСТРАНСТВО <span>01 / {tabs.length}</span></div>
-        <button
-          className={`sidebar-order-toggle ${ordering ? 'active' : ''}`}
-          onClick={() => { setOrdering((value) => !value); setDraggedTab(null) }}
-        >
-          {ordering ? 'Готово' : 'Настроить порядок'}
-        </button>
-        {orderError && <small className="sidebar-order-error" title={orderError}>Порядок не сохранился</small>}
-        <nav id="app-navigation" aria-label="Разделы" className={ordering ? 'ordering' : ''}>
-          {orderedTabs.map((item) => (
-            <div
-              key={item.key}
-              className={`sidebar-nav-item ${draggedTab === item.key ? 'dragging' : ''}`}
-              draggable={ordering}
+        <div className="nav-search">
+          <Search size={17} />
+          <input type="text" aria-label="Поиск по разделам" placeholder="Поиск" ref={search} value={query}
+            onChange={event => { setQuery(event.target.value); setOrdering(false) }}
+            onKeyDown={event => { if (event.key === 'Enter' && matches.length) navigate(matches[0].key) }} />
+          {query ? <button aria-label="Очистить поиск" onClick={() => { setQuery(''); search.current?.focus() }}><X size={15}/></button>
+            : <kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>}
+        </div>
+        <nav ref={menu} id="app-navigation" aria-label="Разделы" className={ordering ? 'ordering' : ''}>
+          {!matches.length && <small className="nav-empty">Раздел не найден</small>}
+          {matches.map((item, i) => <Fragment key={item.key}>
+            {grouped && item.group && <div className="nav-group">{item.group}</div>}
+            <div className={`sidebar-nav-item ${draggedTab === item.key ? 'dragging' : ''}`}
+              draggable={ordering && !saving}
               onDragStart={(event) => {
                 setDraggedTab(item.key)
                 event.dataTransfer.effectAllowed = 'move'
@@ -167,19 +208,27 @@ export default function App() {
               <button
                 className={tab === item.key ? 'selected' : ''}
                 aria-current={tab === item.key ? 'page' : undefined}
-                onClick={() => { if (item.key === 'goals') setGoalMonth(today().slice(0, 7)); setTab(item.key); setNavigationOpen(false) }}
-              >
-                <span>{item.icon}</span>
-                {item.label}
+                title={item.label} aria-label={item.label} onClick={() => navigate(item.key)}>
+                <item.icon size={18}/><span>{item.label}</span>
+                {tab === item.key && !ordering && <ChevronRight className="current-marker" size={15}/>}
               </button>
-              {ordering && <span className="sidebar-drag-handle" title="Перетащи раздел">⋮⋮</span>}
+              {ordering && <div className="nav-reorder">
+                <button aria-label={item.label + ' выше'} disabled={saving || !i}
+                  onClick={() => moveTab(item.key, matches[i-1].key)}><ArrowUp size={15}/></button>
+                <button aria-label={item.label + ' ниже'} disabled={saving || i === matches.length - 1}
+                  onClick={() => moveTab(item.key, matches[i+1].key)}><ArrowDown size={15}/></button>
+                <GripVertical size={15}/>
+              </div>}
             </div>
-          ))}
+          </Fragment>)}
         </nav>
-        <div className="sidebar-footer">
-          <div className="sidebar-footer-icon" aria-hidden="true">↗</div>
-          <div><span className="status-dot" />Твоё пространство<small>Данные хранятся локально</small></div>
-        </div>
+        {orderError && <small className="sidebar-order-error" title={orderError}>Порядок не сохранился</small>}
+        <button className={`sidebar-order-toggle ${ordering ? 'active' : ''}`}
+          title="Настроить меню" aria-label={ordering ? 'Готово' : 'Настроить меню'}
+          onClick={() => { setRail(false); setQuery(''); setOrdering(!ordering); setDraggedTab(null) }}>
+          {ordering ? <Check size={18}/> : <SlidersHorizontal size={18}/>}
+          <span>{ordering ? 'Готово' : 'Настроить меню'}</span>
+        </button>
       </aside>
       <div className="workspace">
         <ErrorBoundary key={tab}>
@@ -191,7 +240,7 @@ export default function App() {
             }
           >
             {tab === 'today' ? (
-              <Today onNavigate={(next) => { if (next === 'goals') setGoalMonth(today().slice(0, 7)); setTab(next) }} />
+              <Today onNavigate={navigate} />
             ) : tab === 'agent' ? (
               <Agent />
             ) : tab === 'weekly' ? (
