@@ -4,6 +4,7 @@ import Operations from './Operations'
 import DataPage from './DataPage'
 import Calendar from './Calendar'
 import Notes from './Notes'
+import type { AtlasHandle } from './atlas/Atlas'
 import Diary from './Diary'
 import PrivateVault from './PrivateVault'
 import Flashcards from './Flashcards'
@@ -20,9 +21,10 @@ import type { Kind } from '../shared/journals'
 import './analytics.css'
 import './private-vault.css'
 import './journals.css'
+const Atlas = lazy(() => import('./atlas/Atlas'))
 const Analytics = lazy(() => import('./Analytics'))
 const Journal = lazy(() => import('./Journal'))
-type Tab = 'today' | 'weekly' | 'goals' | 'operations' | 'analytics' | 'calendar' | 'notes' | 'diary' | 'flashcards' | 'habits' | 'laundry' | 'supplies' | 'sleep' | 'data' | 'private' | Kind
+type Tab = 'today' | 'weekly' | 'goals' | 'operations' | 'analytics' | 'calendar' | 'atlas' | 'notes' | 'diary' | 'flashcards' | 'habits' | 'laundry' | 'supplies' | 'sleep' | 'data' | 'private' | Kind
 type TabItem = { key: Tab; label: string; icon: string }
 const tabs: TabItem[] = [
   { key: 'today', label: 'Сегодня', icon: '●' },
@@ -31,6 +33,7 @@ const tabs: TabItem[] = [
   { key: 'operations', label: 'Операции', icon: '↗' },
   { key: 'analytics', label: 'Аналитика', icon: '◷' },
   { key: 'calendar', label: 'Календарь', icon: '□' },
+  { key: 'atlas', label: 'Atlas', icon: '◈' },
   { key: 'notes', label: 'Заметки', icon: '≡' },
   { key: 'diary', label: 'Дневник', icon: '✦' },
   { key: 'flashcards', label: 'Карточки', icon: '◫' },
@@ -68,6 +71,7 @@ export default function App() {
   const [navigationOpen, setNavigationOpen] = useState(false)
   const [draggedTab, setDraggedTab] = useState<Tab | null>(null)
   const [orderError, setOrderError] = useState('')
+  const atlas = useRef<AtlasHandle>(null)
   const lastRecordedTab = useRef<Tab | null>(null)
 
   useEffect(() => {
@@ -88,6 +92,13 @@ export default function App() {
     return () => { alive = false }
   }, [])
 
+  async function navigate(next: Tab) {
+    if (tab === 'atlas' && next !== tab && atlas.current && !(await atlas.current.leave())) return
+    if (next === 'goals') setGoalMonth(today().slice(0, 7))
+    setTab(next)
+    setNavigationOpen(false)
+  }
+
   async function dropTab(event: DragEvent, target: Tab) {
     event.preventDefault()
     if (!draggedTab || draggedTab === target) return
@@ -105,7 +116,7 @@ export default function App() {
       await api('/api/sidebar-order', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order: next.map((item) => item.key) })
+        body: JSON.stringify({ order: next.map((item) => item.key).filter(key => key !== 'private') })
       })
     } catch (error) {
       setOrderedTabs(before)
@@ -161,7 +172,7 @@ export default function App() {
               <button
                 className={tab === item.key ? 'selected' : ''}
                 aria-current={tab === item.key ? 'page' : undefined}
-                onClick={() => { if (item.key === 'goals') setGoalMonth(today().slice(0, 7)); setTab(item.key); setNavigationOpen(false) }}
+                onClick={() => void navigate(item.key)}
               >
                 <span>{item.icon}</span>
                 {item.label}
@@ -196,6 +207,8 @@ export default function App() {
               <Analytics />
             ) : tab === 'calendar' ? (
               <Calendar />
+            ) : tab === 'atlas' ? (
+              <Atlas ref={atlas} />
             ) : tab === 'notes' ? (
               <Notes />
             ) : tab === 'diary' ? (
