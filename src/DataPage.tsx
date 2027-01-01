@@ -15,7 +15,7 @@ const tables: Record<string, string> = {
   laundry_items: 'Вещь', laundry_washes: 'Стирка', supply_items: 'Запас', supply_purchases: 'Покупка запаса',
   expenses: 'Операция', operation_categories: 'Категория', operation_templates: 'Шаблон операции',
   budgets: 'Бюджет', journal_entries: 'Журнал', sleep_entries: 'Сон', tasks: 'Задача',
-  task_occurrences: 'Повторение задачи', note_folders: 'Папка заметок', notes: 'Заметка', atlas_items: 'Atlas',
+  task_occurrences: 'Повторение задачи', note_folders: 'Папка заметок', notes: 'Заметка', atlas_items: 'Atlas', atlas_files: 'Вложение Atlas',
   diary_entries: 'Дневник', flashcards: 'Карточка', habits: 'Привычка', habit_marks: 'Отметка привычки',
   personal_goals: 'Цель', monthly_goals: 'Цель месяца', app_settings: 'Настройка',
   calendar_events: 'Событие', planned_shifts: 'План смены', meal_notes: 'Заметка о питании',

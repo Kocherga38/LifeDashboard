@@ -1,3 +1,5 @@
+import { plainText, uuid, validateDocument } from '../shared/atlas-document.js'
+import { atlasFiles } from './atlas-files.js'
 import { randomUUID } from 'node:crypto'
 import express from 'express'
 import { atlasKinds, atlasSorts } from '../shared/atlas.js'
@@ -5,7 +7,7 @@ import type { AtlasAction } from '../shared/atlas.js'
 import type { DB, Queryable } from './database.js'
 
 async function readAtlas(db: Queryable) {
-  const { rows } = await db.query(`SELECT id, parent_id AS "parentId", kind, title, content,
+  const { rows } = await db.query(`SELECT id, parent_id AS "parentId", kind, title, content, document,
     pinned, position, revision, created_at AS "createdAt", updated_at AS "updatedAt"
     FROM atlas_items ORDER BY position, id`)
   const sort = (await db.query("SELECT value FROM app_settings WHERE key='atlas-sort'")).rows[0]?.value
@@ -82,10 +84,10 @@ async function changeTree(db: Queryable, action: AtlasAction) {
         SELECT child.id, gen_random_uuid(), copies.new_id
         FROM atlas_items child JOIN copies ON child.parent_id=copies.id
       )
-      INSERT INTO atlas_items(id,parent_id,kind,title,content,position)
+      INSERT INTO atlas_items(id,parent_id,kind,title,content,document,position)
         SELECT c.new_id, c.new_parent, a.kind,
           CASE WHEN a.id=$1 THEN left(a.title,191) || ' (копия)' ELSE a.title END,
-          a.content, CASE WHEN a.id=$1 THEN $3 ELSE a.position END
+          a.content, a.document, CASE WHEN a.id=$1 THEN $3 ELSE a.position END
         FROM copies c JOIN atlas_items a ON a.id=c.id`, [item.id, id, nextPosition(item.parent_id)])
       return id
     }
@@ -99,6 +101,20 @@ async function changeTree(db: Queryable, action: AtlasAction) {
 
 export function createAtlasApi(db: DB) {
   const app = express.Router()
+  app.use(atlasFiles(db))
+  app.get('/api/atlas/:id/versions', async (req, res) => {
+    const { id } = req.params
+    const before = req.query.before ?? '9223372036854775807'
+    if (!uuid.test(id) || typeof before !== 'string' || !/^\d{1,19}$/.test(before))
+      throw new Error('Проверь параметры истории.')
+    const { rows } = await db.query(`SELECT id, recorded_at AS "recordedAt", after_data->>'revision' AS revision,
+      left(after_data->>'content', 120) AS excerpt FROM activity_log
+      WHERE table_name='atlas_items' AND record_key=jsonb_build_object('id',$1::text)
+        AND id<$2 AND after_data->>'kind'='document'
+        AND (action IN ('create','snapshot') OR before_data->'revision' IS DISTINCT FROM after_data->'revision')
+      ORDER BY id DESC LIMIT 30`, [id, before])
+    res.json(rows)
+  })
   app.get('/api/atlas', async (_req, res) => {
     res.json(await readAtlas(db))
   })
@@ -118,15 +134,26 @@ export function createAtlasApi(db: DB) {
 
   // Autosave updates only one document, even if its location or title has changed.
   app.patch('/api/atlas/:id', async (req, res) => {
-    const { content, revision } = req.body ?? {}
-    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.params.id) ||
-        typeof content !== 'string' || !Number.isSafeInteger(revision) || revision < 0)
-      throw new Error('Проверь документ и текст.')
-    const { rows } = await db.query(`UPDATE atlas_items SET content=$2,
-      revision=CASE WHEN content=$2 THEN revision ELSE revision+1 END,
-      updated_at=CASE WHEN content=$2 THEN updated_at ELSE now() END
-      WHERE id=$1 AND kind='document' AND (revision=$3 OR content=$2)
-      RETURNING revision, updated_at AS "updatedAt"`, [req.params.id, content, revision])
+    const { revision, document = null } = req.body ?? {}
+    if (!uuid.test(req.params.id) || !Number.isSafeInteger(revision) || revision < 0)
+      throw new Error('Проверь документ и номер версии.')
+    let content = req.body?.content
+    if (document !== null) {
+      const { body, files } = validateDocument(document)
+      content = plainText(body)
+      if (files.length) {
+        const found = await db.query('SELECT id FROM atlas_files WHERE id=ANY($1::uuid[])', [files])
+        if (found.rows.length !== files.length) throw new Error('Одно из вложений недоступно.')
+      }
+    }
+    if (typeof content !== 'string') throw new Error('Проверь текст документа.')
+    // A stage 1 tab may still send text. Never let it wipe a structured document.
+    const { rows } = await db.query(`UPDATE atlas_items SET content=$2, document=$4::jsonb,
+      revision=CASE WHEN content=$2 AND document IS NOT DISTINCT FROM $4::jsonb THEN revision ELSE revision+1 END,
+      updated_at=CASE WHEN content=$2 AND document IS NOT DISTINCT FROM $4::jsonb THEN updated_at ELSE now() END
+      WHERE id=$1 AND kind='document' AND (document IS NULL OR $4::jsonb IS NOT NULL)
+        AND (revision=$3 OR (content=$2 AND document IS NOT DISTINCT FROM $4::jsonb))
+      RETURNING revision, updated_at AS "updatedAt"`, [req.params.id, content, revision, document])
     if (!rows.length) {
       res.status(409).json({ error: 'Документ изменён или удалён в другом окне. Скопируй текст перед обновлением страницы.' })
       return

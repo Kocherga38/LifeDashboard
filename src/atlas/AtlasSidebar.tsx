@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import type { AtlasAction, AtlasItem, AtlasSort } from '../../shared/atlas'
-import { Icon } from './Icons'
+import { Icon, PageIcon } from './Icons'
 import type { Editor } from './AtlasDialog'
 import { findMatches } from './tree'
 import type { AtlasTree } from './tree'
@@ -110,7 +110,7 @@ export default function AtlasSidebar({
             aria-expanded={folder ? open : undefined} aria-current={activeId === item.id ? 'page' : undefined}
             onClick={() => folder ? onToggle(item.id) : onOpen(item)}>
             {folder && <Icon name="right" />}
-            <Icon name={item.kind} /><span>{item.title}</span>
+            <PageIcon item={item} /><span>{item.title}</span>
           </button>
           {folder && <button className="icon-button atlas-add" title="Создать внутри" aria-label={`Создать в «${item.title}»`}
             onClick={() => onEdit({ type: 'create', kind: 'document', parentId: item.id })}><Icon name="plus" /></button>}
@@ -140,7 +140,7 @@ export default function AtlasSidebar({
         setQuery('')
         onOpen(item, index >= 0 ? [index, index + term.length] : undefined)
       }}>
-        <strong><Icon name={item.kind} /><span>{titleIndex < 0 ? item.title : <>
+        <strong><PageIcon item={item} /><span>{titleIndex < 0 ? item.title : <>
           {item.title.slice(0, titleIndex)}<mark>{item.title.slice(titleIndex, titleIndex + term.length)}</mark>
           {item.title.slice(titleIndex + term.length)}
         </>}</span></strong>
@@ -156,7 +156,7 @@ export default function AtlasSidebar({
         {!favorites.length && <p className="muted">Здесь появятся закреплённые документы и доски.</p>}
         {favorites.map(item => <div key={item.id} className={`atlas-row ${activeId === item.id ? 'current' : ''}`}>
           <button className="mini atlas-open" title={item.title} onClick={() => onOpen(item)}>
-            <Icon name={item.kind} /><span>{item.title}</span>
+            <PageIcon item={item} /><span>{item.title}</span>
           </button>
           <button className="icon-button atlas-pinned" title="Открепить" aria-label={`Открепить «${item.title}»`}
             onClick={() => onChange({ type: 'pin', id: item.id, pinned: false })}><Icon name="star" filled /></button>
