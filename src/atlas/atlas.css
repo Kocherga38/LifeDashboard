@@ -148,22 +148,6 @@
 .atlas-title .mini svg { opacity: .3; }
 .atlas-title .mini:hover svg { opacity: 1; }
 .atlas-title .icon-button svg { width: 22px; height: 22px; }
-.atlas-page textarea {
-  flex: 1;
-  min-height: 120px;
-  margin: 0;
-  padding: 18px 2px;
-  border: none;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  resize: none;
-  font: inherit;
-  font-size: 17px;
-  line-height: 1.7;
-  background: transparent;
-  color: var(--ink);
-}
-.atlas-page textarea:focus { outline: none; border-top-color: #729263; }
 .atlas-board { flex: 1; min-height: 140px; border-radius: 14px; background: radial-gradient(#34483a 1px, transparent 1.2px) 0 0 / 21px 21px, #132019; }
 
 .atlas-dialog { width: 438px; max-width: 94%; border-radius: 22px; border: 1px solid #465f49; background: var(--paper); color: var(--ink); padding: 26px; }

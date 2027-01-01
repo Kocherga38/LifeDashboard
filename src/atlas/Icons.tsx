@@ -1,3 +1,5 @@
+import type { AtlasItem } from '../../shared/atlas'
+
 const paths = {
   document: 'M6 3h8l5 5v13H5V3h1Zm8 0v6h5M9 13h6m-6 4h4',
   board: 'M3 4h18v16H3zM7 8h4v5H7zm7 3h3v5h-3z',
@@ -37,4 +39,9 @@ export function AtlasLogo() {
     </g>
     <path d="M68 4q2 16 18 18-16 2-18 18-2-16-18-18Q66 20 68 4Z" fill="#f3fbd5" stroke="#1b3127" strokeWidth="3" strokeLinejoin="round" />
   </svg>
+}
+
+export function PageIcon({ item }: { item: AtlasItem }) {
+  const emoji = item.document?.appearance.emoji
+  return emoji ? <i className="doc-page-emoji" aria-hidden="true">{emoji}</i> : <Icon name={item.kind} />
 }

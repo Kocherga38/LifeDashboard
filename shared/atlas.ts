@@ -1,3 +1,4 @@
+import type { AtlasDocument } from './atlas-document.js'
 export const atlasKinds = ['folder', 'document', 'board'] as const
 export const atlasSorts = ['manual', 'title', 'created', 'updated'] as const
 export type AtlasKind = (typeof atlasKinds)[number]
@@ -9,6 +10,7 @@ export type AtlasItem = {
   kind: AtlasKind
   title: string
   content: string
+  document?: AtlasDocument | null
   pinned: boolean
   position: number
   createdAt: string

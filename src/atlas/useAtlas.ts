@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AtlasAction, AtlasItem, AtlasState } from '../../shared/atlas'
+import type { AtlasDocument } from '../../shared/atlas-document'
 import { api } from '../api'
 
-type Draft = Pick<AtlasItem, 'id' | 'revision' | 'content'>
+type Draft = Pick<AtlasItem, 'id' | 'revision' | 'document'>
 type SaveResult = Pick<AtlasItem, 'revision' | 'updatedAt'>
 
 function send<T>(path: string, method: string, body: unknown) {
@@ -17,6 +18,7 @@ export function useAtlas() {
   const [dirty, setDirty] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [failure, setFailure] = useState<{ message: string; action: AtlasAction }>()
+  const held = useRef(false)
   const writing = useRef(false)
   const draft = useRef<Draft | null>(null)
   const saving = useRef<Promise<boolean> | null>(null)
@@ -33,7 +35,7 @@ export function useAtlas() {
 
   useEffect(() => {
     function warn(event: BeforeUnloadEvent) {
-      if (draft.current || writing.current) {
+      if (held.current || draft.current || writing.current) {
         event.preventDefault()
         event.returnValue = true
       }
@@ -74,11 +76,11 @@ export function useAtlas() {
     return saving.current ??= saveDraft()
   }
 
-  function edit(item: AtlasItem, content: string) {
-    draft.current = { id: item.id, revision: draft.current?.revision ?? item.revision, content }
+  function edit(item: AtlasItem, content: string, document: AtlasDocument) {
+    draft.current = { id: item.id, revision: draft.current?.revision ?? item.revision, document }
     setData(prev => ({
       ...prev!,
-      items: prev!.items.map(row => row.id === item.id ? { ...row, content } : row)
+      items: prev!.items.map(row => row.id === item.id ? { ...row, content, document } : row)
     }))
     setDirty(true)
     window.clearTimeout(timer.current)
@@ -86,7 +88,7 @@ export function useAtlas() {
   }
 
   async function change(action: AtlasAction) {
-    if (writing.current) return
+    if (held.current || writing.current) return
     writing.current = true
     setBusy(true)
     setFailure(undefined)
@@ -106,6 +108,7 @@ export function useAtlas() {
   return {
     data, loadError, reload: () => setAttempt(n => n + 1),
     busy, dirty, saveError, failure, dismissError: () => setFailure(undefined),
-    edit, change, flush, leave: async () => !writing.current && await flush()
+    hold: (value: boolean) => { held.current = value },
+    edit, change, flush, leave: async () => !held.current && !writing.current && await flush() && !held.current
   }
 }

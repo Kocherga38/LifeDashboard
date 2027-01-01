@@ -1,28 +1,16 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import type { AtlasAction, AtlasItem } from '../../shared/atlas'
+import DocumentEditor from './Document'
 import AtlasDialog from './AtlasDialog'
 import type { Editor } from './AtlasDialog'
 import AtlasSidebar from './AtlasSidebar'
-import { AtlasLogo, Icon } from './Icons'
+import { AtlasLogo, Icon, PageIcon } from './Icons'
 import { atlasTree } from './tree'
 import { useAtlas } from './useAtlas'
 import './atlas.css'
 
 export type AtlasHandle = { leave: () => Promise<boolean> }
-
-function showMatch(field: HTMLTextAreaElement, range: [number, number]) {
-  field.focus()
-  field.setSelectionRange(...range)
-  if (field.scrollHeight <= field.clientHeight) return
-  // Measuring the prefix at the same width includes soft line breaks.
-  const prefix = field.cloneNode(false) as HTMLTextAreaElement
-  prefix.style.cssText = `position:absolute; visibility:hidden; height:0; min-height:0; width:${field.clientWidth}px; overflow:hidden`
-  prefix.value = field.value.slice(0, range[0]) + '\u200b'
-  field.after(prefix)
-  field.scrollTop = prefix.scrollHeight - field.clientHeight / 2
-  prefix.remove()
-}
 
 export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   const store = useAtlas()
@@ -34,7 +22,6 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   const [activeId, setActiveId] = useState<string>()
   const [editor, setEditor] = useState<Editor>()
   const [selection, setSelection] = useState<[number, number]>()
-  const textarea = useRef<HTMLTextAreaElement>(null)
   const activeTab = useRef<HTMLDivElement>(null)
   const { data, failure, saveError, busy, dirty } = store
   const tree = useMemo(() => atlasTree(data?.items ?? [], data?.sort ?? 'manual'), [data])
@@ -42,10 +29,6 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
 
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    if (textarea.current && selection) {
-      showMatch(textarea.current, selection)
-      setSelection(undefined)
-    }
   }, [activeId, selection, focus])
 
   if (!data) return <main>
@@ -68,6 +51,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   }
 
   function activate(id: string) {
+    setSelection(undefined)
     setTabs(prev => prev.includes(id) ? prev : [...prev, id])
     setActiveId(id)
   }
@@ -79,7 +63,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
       requestAnimationFrame(() => document.getElementById('atlas-row-' + item.id)?.focus())
       return
     }
-    if (item.id !== activeId && !(await store.leave())) return
+    if (!(await store.leave())) return
     reveal(path)
     activate(item.id)
     setSelection(match)
@@ -89,6 +73,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
     setTabs(ids)
     if (!ids.length) setFocus(false)
     if (activeId && !ids.includes(activeId)) {
+      setSelection(undefined)
       setActiveId(ids[Math.min(tabs.indexOf(activeId), ids.length - 1)])
     }
   }
@@ -123,6 +108,22 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
     setEditor(value)
   }
 
+  const status = <span className={saveError || failure ? 'negative' : ''}>
+    {saveError || failure ? 'Не сохранено' : dirty || busy ? 'Сохранение…' : <><Icon name="check" />Сохранено</>}
+  </span>
+  function pageTitle(page: AtlasItem, reading = false) {
+    return <div className="atlas-title">
+      <h2>{reading ? page.title : <button className="mini" title="Переименовать" onClick={() => edit({ type: 'rename', item: page })}>
+        {page.title} <Icon name="edit" />
+      </button>}</h2>
+      <button className={`icon-button ${page.pinned ? 'atlas-pinned' : ''}`} aria-pressed={page.pinned}
+        title={page.pinned ? 'Открепить' : 'Закрепить'} aria-label={page.pinned ? 'Открепить' : 'Закрепить'}
+        onClick={() => change({ type: 'pin', id: page.id, pinned: !page.pinned })}>
+        <Icon name="star" filled={page.pinned} />
+      </button>
+    </div>
+  }
+
   return <main className={`atlas ${focus ? 'atlas-focus' : ''}`} aria-label="Atlas">
     {!collapsed && !focus && <AtlasSidebar tree={tree} activeId={activeId} expanded={expanded}
       sort={data.sort} busy={busy} onToggle={toggle} onOpen={open} onChange={change}
@@ -136,7 +137,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
             const item = tree.byId.get(id)!
             return <div key={id} className={`atlas-tab ${activeId === id ? 'current' : ''}`} ref={activeId === id ? activeTab : null}>
               <button className="mini" onClick={() => open(item)} aria-current={activeId === id ? 'page' : undefined} title={item.title}>
-                <Icon name={item.kind} /><span>{item.title}</span>
+                <PageIcon item={item} /><span>{item.title}</span>
               </button>
               <button className="icon-button" onClick={() => closeTab(id)} aria-label={`Закрыть «${item.title}»`} title="Закрыть">
                 <Icon name="close" />
@@ -163,27 +164,17 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
           <Icon name="board" />Создать доску<Icon name="plus" />
         </button>
         <button className="mini" disabled><Icon name="import" />Импортировать<small>Недоступно</small></button>
-      </div> : <div className="atlas-page">
+      </div> : active.kind === 'document' ?
+        <DocumentEditor key={active.id} item={active} tree={tree} match={selection}
+          status={status} title={reading => pageTitle(active, reading)} busy={busy} onOpen={open}
+          onEdit={store.edit} onHold={store.hold} flush={store.flush} />
+      : <div className="atlas-page">
         <div className="atlas-meta">
           <span>{['Atlas', ...tree.parents(active).map(row => row.title)].join(' / ')}</span>
-          <span role="status" className={saveError || failure ? 'negative' : ''}>
-            {saveError || failure ? 'Не сохранено' : dirty || busy ? 'Сохранение…' : <><Icon name="check" />Сохранено</>}
-          </span>
+          <span role="status">{status}</span>
         </div>
-        <div className="atlas-title">
-          <h2><button className="mini" title="Переименовать" onClick={() => edit({ type: 'rename', item: active })}>
-            {active.title} <Icon name="edit" />
-          </button></h2>
-          <button className={`icon-button ${active.pinned ? 'atlas-pinned' : ''}`} aria-pressed={active.pinned}
-            title={active.pinned ? 'Открепить' : 'Закрепить'} aria-label={active.pinned ? 'Открепить' : 'Закрепить'}
-            onClick={() => change({ type: 'pin', id: active.id, pinned: !active.pinned })}>
-            <Icon name="star" filled={active.pinned} />
-          </button>
-        </div>
-        {active.kind === 'document'
-          ? <textarea key={active.id} ref={textarea} readOnly={busy} aria-label="Текст документа" placeholder="Начни писать…"
-              value={active.content} onChange={event => store.edit(active, event.target.value)} />
-          : <div className="atlas-board" role="region" aria-label="Пустая доска" />}
+        {pageTitle(active)}
+        <div className="atlas-board" role="region" aria-label="Пустая доска" />
       </div>}
     </section>
     {editor && <AtlasDialog editor={editor} tree={tree} busy={busy} error={saveError || failure?.message}
