@@ -5,6 +5,7 @@ import type { DB } from './database.js'
 import { isKind, validateEntry, validDate, nutrients } from '../shared/journals.js'
 import { defaultOperationCategories } from '../shared/operationCategories.js'
 import { createActivityApi, exportData, recordExport } from './activity-log.js'
+import { createAtlasApi } from './atlas-api.js'
 import { createHouseholdApi } from './household-api.js'
 
 const operationFields = `id,title,amount,category,type,subcategory,counterparty,note,to_char(operation_date,'YYYY-MM-DD') AS date`
@@ -19,12 +20,15 @@ const textValid = (s: unknown, max = 100): s is string =>
 const amountValid = (n: unknown): n is number =>
   typeof n === 'number' && Number.isFinite(n) && n >= 0.01 && n <= 999999999.99
 const sidebarSections = [
-  'today','weekly','goals','operations','analytics','calendar','notes','diary','flashcards',
+  'today','weekly','goals','operations','analytics','calendar','atlas','notes','diary','flashcards',
   'habits','laundry','supplies','shifts','weights','sleep','measurements','meals','products','workouts','data'
 ]
 const sidebarSectionSet = new Set(sidebarSections)
 
 function sidebarOrderInput(raw: unknown) {
+  // A client still open during the upgrade can send the previous set of sections.
+  if (Array.isArray(raw) && raw.length === sidebarSections.length - 1 && !raw.includes('atlas'))
+    raw = [...raw, 'atlas']
   if (
     !Array.isArray(raw) ||
     raw.length !== sidebarSections.length ||
@@ -159,6 +163,7 @@ export function createApi(db: DB) {
   })
   app.use(express.json({ limit: '2mb' }))
   app.use(createActivityApi(db))
+  app.use(createAtlasApi(db))
   app.use(createHouseholdApi(db))
   app.get('/api/operation-categories', async (_req, res) => {
     res.json((await db.query(`SELECT id,name,type FROM operation_categories ORDER BY type,name,id`)).rows)

@@ -236,6 +236,19 @@ export async function migrate(db: DB) {
     await client.query('DROP TABLE IF EXISTS imported_rows')
     await client.query('DROP TABLE IF EXISTS import_batches')
     await migrateHousehold(client)
+    await client.query(`CREATE TABLE IF NOT EXISTS atlas_items(
+      id UUID PRIMARY KEY,
+      parent_id UUID REFERENCES atlas_items(id) ON DELETE CASCADE CHECK(parent_id <> id),
+      kind TEXT NOT NULL CHECK(kind IN ('folder','document','board')),
+      title VARCHAR(200) NOT NULL CHECK(btrim(title) <> ''),
+      content TEXT NOT NULL DEFAULT '' CHECK(kind='document' OR content=''),
+      pinned BOOLEAN NOT NULL DEFAULT FALSE CHECK(kind<>'folder' OR NOT pinned),
+      position INTEGER NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`)
+    await client.query('CREATE INDEX IF NOT EXISTS atlas_parent_idx ON atlas_items(parent_id,position)')
     await installActivityLog(client)
     await client.query('COMMIT')
   } catch (e) {

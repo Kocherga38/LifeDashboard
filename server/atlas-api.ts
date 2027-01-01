@@ -1,0 +1,137 @@
+import { randomUUID } from 'node:crypto'
+import express from 'express'
+import { atlasKinds, atlasSorts } from '../shared/atlas.js'
+import type { AtlasAction } from '../shared/atlas.js'
+import type { DB, Queryable } from './database.js'
+
+async function readAtlas(db: Queryable) {
+  const { rows } = await db.query(`SELECT id, parent_id AS "parentId", kind, title, content,
+    pinned, position, revision, created_at AS "createdAt", updated_at AS "updatedAt"
+    FROM atlas_items ORDER BY position, id`)
+  const sort = (await db.query("SELECT value FROM app_settings WHERE key='atlas-sort'")).rows[0]?.value
+  return { items: rows, sort: atlasSorts.includes(sort) ? sort : 'manual' }
+}
+
+function title(value: string) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 200)
+    throw new Error('Введи название от 1 до 200 символов.')
+  return value.trim()
+}
+
+async function changeTree(db: Queryable, action: AtlasAction) {
+  if (action?.type === 'sort') {
+    if (!atlasSorts.includes(action.sort)) throw new Error('Неизвестный порядок сортировки.')
+    await db.query(`INSERT INTO app_settings(key,value) VALUES('atlas-sort',$1::jsonb)
+      ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(action.sort)])
+    return
+  }
+  // Serialize structural writes so two simultaneous moves cannot create a cycle.
+  await db.query('LOCK TABLE atlas_items IN SHARE ROW EXCLUSIVE MODE')
+  const { rows } = await db.query('SELECT id,parent_id,kind,position FROM atlas_items ORDER BY position,id')
+  const byId = new Map(rows.map(row => [row.id, row]))
+  function nextPosition(parentId: string | null) {
+    return (rows.filter(row => row.parent_id === parentId).at(-1)?.position ?? -1) + 1
+  }
+
+  if (action?.type === 'create' || action?.type === 'move') {
+    if (action.parentId !== null && byId.get(action.parentId)?.kind !== 'folder')
+      throw new Error('Выбери существующую папку.')
+  }
+  if (action?.type === 'create') {
+    if (!atlasKinds.includes(action.kind)) throw new Error('Неизвестный тип записи.')
+    const id = randomUUID()
+    await db.query('INSERT INTO atlas_items(id,parent_id,kind,title,position) VALUES($1,$2,$3,$4,$5)',
+      [id, action.parentId, action.kind, title(action.title), nextPosition(action.parentId)])
+    return id
+  }
+
+  const item = byId.get(action?.id)
+  if (!item) throw new Error('Запись Atlas не найдена. Обнови страницу.')
+  switch (action.type) {
+    case 'rename':
+      await db.query('UPDATE atlas_items SET title=$2, updated_at=now() WHERE id=$1', [item.id, title(action.title)])
+      break
+    case 'pin':
+      if (item.kind === 'folder' || typeof action.pinned !== 'boolean')
+        throw new Error('Закрепить можно документ или доску.')
+      await db.query('UPDATE atlas_items SET pinned=$2 WHERE id=$1', [item.id, action.pinned])
+      break
+    case 'move': {
+      const { parentId, beforeId } = action
+      for (let id = parentId; id !== null; id = byId.get(id)!.parent_id) {
+        if (id === item.id) throw new Error('Нельзя перенести папку в себя или в её подпапку.')
+      }
+      const siblings = rows.filter(row => row.parent_id === parentId && row.id !== item.id)
+      const index = beforeId === null ? siblings.length : siblings.findIndex(row => row.id === beforeId)
+      if (index < 0) throw new Error('Место переноса изменилось. Обнови страницу.')
+      siblings.splice(index, 0, item)
+      // Only renumber changed rows. Neighbours keep their last edit dates.
+      await db.query(`UPDATE atlas_items a SET parent_id=$1, position=s.n-1,
+        updated_at=CASE WHEN a.id=$3 THEN now() ELSE a.updated_at END
+        FROM unnest($2::uuid[]) WITH ORDINALITY AS s(id,n)
+        WHERE a.id=s.id AND (a.parent_id IS DISTINCT FROM $1 OR a.position<>s.n-1)`,
+        [parentId, siblings.map(row => row.id), item.id])
+      break
+    }
+    case 'duplicate': {
+      const id = randomUUID()
+      // Map every child to its new parent, keeping the copy independent and unpinned.
+      await db.query(`WITH RECURSIVE copies AS (
+        SELECT id, $2::uuid AS new_id, parent_id AS new_parent FROM atlas_items WHERE id=$1
+        UNION ALL
+        SELECT child.id, gen_random_uuid(), copies.new_id
+        FROM atlas_items child JOIN copies ON child.parent_id=copies.id
+      )
+      INSERT INTO atlas_items(id,parent_id,kind,title,content,position)
+        SELECT c.new_id, c.new_parent, a.kind,
+          CASE WHEN a.id=$1 THEN left(a.title,191) || ' (копия)' ELSE a.title END,
+          a.content, CASE WHEN a.id=$1 THEN $3 ELSE a.position END
+        FROM copies c JOIN atlas_items a ON a.id=c.id`, [item.id, id, nextPosition(item.parent_id)])
+      return id
+    }
+    case 'delete':
+      await db.query('DELETE FROM atlas_items WHERE id=$1', [item.id])
+      break
+    default:
+      throw new Error('Неизвестное действие Atlas.')
+  }
+}
+
+export function createAtlasApi(db: DB) {
+  const app = express.Router()
+  app.get('/api/atlas', async (_req, res) => {
+    res.json(await readAtlas(db))
+  })
+  app.post('/api/atlas', async (req, res) => {
+    const client = await db.connect()
+    try {
+      await client.query('BEGIN')
+      const createdId = await changeTree(client, req.body)
+      const state = await readAtlas(client)
+      await client.query('COMMIT')
+      res.json({ ...state, createdId })
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally { client.release() }
+  })
+
+  // Autosave updates only one document, even if its location or title has changed.
+  app.patch('/api/atlas/:id', async (req, res) => {
+    const { content, revision } = req.body ?? {}
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.params.id) ||
+        typeof content !== 'string' || !Number.isSafeInteger(revision) || revision < 0)
+      throw new Error('Проверь документ и текст.')
+    const { rows } = await db.query(`UPDATE atlas_items SET content=$2,
+      revision=CASE WHEN content=$2 THEN revision ELSE revision+1 END,
+      updated_at=CASE WHEN content=$2 THEN updated_at ELSE now() END
+      WHERE id=$1 AND kind='document' AND (revision=$3 OR content=$2)
+      RETURNING revision, updated_at AS "updatedAt"`, [req.params.id, content, revision])
+    if (!rows.length) {
+      res.status(409).json({ error: 'Документ изменён или удалён в другом окне. Скопируй текст перед обновлением страницы.' })
+      return
+    }
+    res.json(rows[0])
+  })
+  return app
+}
