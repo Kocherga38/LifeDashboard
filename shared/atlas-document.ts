@@ -1,3 +1,4 @@
+import { checkTasks, checklistText } from './atlas-tasks.js'
 import { Schema } from 'prosemirror-model'
 import type { MarkSpec, Node, NodeSpec } from 'prosemirror-model'
 import { schema as common } from 'prosemirror-markdown'
@@ -47,6 +48,15 @@ const extra: Record<string, NodeSpec> = {
     attrs: { title: { default: 'Подробнее', validate: 'string' } },
     toDOM: node => ['details', ['summary', node.attrs.title], ['div', 0]]
   },
+  checklist: {
+    group: 'block', atom: true, selectable: true,
+    attrs: {
+      items: { default: [] }, hideDone: { default: false, validate: 'boolean' },
+      hideProgress: { default: false, validate: 'boolean' }
+    },
+    leafText: node => checklistText(node.attrs.items),
+    toDOM: node => ['div', { class: 'doc-checklist' }, checklistText(node.attrs.items)]
+  },
   asset: {
     group: 'block', atom: true, selectable: true,
     attrs: {
@@ -93,6 +103,7 @@ export function fromText(text: string) {
 
 export function plainText(doc: Node) {
   return doc.textBetween(0, doc.content.size, '\n', node =>
+    node.type.name === 'checklist' ? checklistText(node.attrs.items) :
     node.type.name === 'asset' ? node.attrs.name : node.type.name === 'hard_break' ? '\n' : '')
 }
 
@@ -108,7 +119,9 @@ export function validateDocument(input: AtlasDocument) {
   body.check()
   const files = new Set<string>()
   if (a.cover) files.add(a.cover)
+  const taskIds = new Set<string>()
   body.descendants(node => {
+    if (node.type === schema.nodes.checklist) checkTasks(node.attrs.items, taskIds)
     if (node.type !== schema.nodes.asset) return
     const { id, name, kind, width } = node.attrs
     if (!uuid.test(id) || !name || !['image','pdf','file'].includes(kind) || !percent(width) || width < 10)

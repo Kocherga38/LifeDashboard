@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import type { AtlasAction, AtlasItem, AtlasSort } from '../../shared/atlas'
+import { ListChecks } from 'lucide-react'
+import { percent, type Progress } from '../../shared/atlas-tasks'
 import { Icon, PageIcon } from './Icons'
 import type { Editor } from './AtlasDialog'
 import { findMatches } from './tree'
@@ -12,6 +14,9 @@ type Props = {
   expanded: Set<string>
   sort: AtlasSort
   busy: boolean
+  progress: Map<string, Progress>
+  tasksActive: boolean
+  onTasks: () => void
   onCollapse: () => void
   onToggle: (id: string) => void
   onOpen: (item: AtlasItem, match?: [number, number]) => void
@@ -47,7 +52,7 @@ function Actions({ item, onChange, onEdit }: Pick<Props, 'onChange' | 'onEdit'> 
 }
 
 export default function AtlasSidebar({
-  tree, activeId, expanded, sort, busy, onCollapse, onToggle, onOpen, onChange, onEdit
+  tree, activeId, expanded, sort, busy, progress, onTasks, tasksActive, onCollapse, onToggle, onOpen, onChange, onEdit
 }: Props) {
   const [query, setQuery] = useState('')
   const [dragged, setDragged] = useState<string>()
@@ -89,6 +94,7 @@ export default function AtlasSidebar({
     return tree.children.get(parentId)?.map(item => {
       const folder = item.kind === 'folder'
       const open = expanded.has(item.id)
+      const count = progress.get(item.id)
       return <div key={item.id}>
         <div className={`atlas-row ${activeId === item.id ? 'current' : ''} ${dragged === item.id ? 'dragging' : ''}`}
           style={{ paddingLeft: 4 + Math.min(depth, 7) * 13 }} data-drop={drop?.target === item.id ? drop.where : undefined}
@@ -112,6 +118,9 @@ export default function AtlasSidebar({
             {folder && <Icon name="right" />}
             <PageIcon item={item} /><span>{item.title}</span>
           </button>
+          {count && <span className="atlas-tree-progress" title={count.done + ' из ' + count.total}>
+            {percent(count)}%
+          </span>}
           {folder && <button className="icon-button atlas-add" title="Создать внутри" aria-label={`Создать в «${item.title}»`}
             onClick={() => onEdit({ type: 'create', kind: 'document', parentId: item.id })}><Icon name="plus" /></button>}
           <Actions item={item} onChange={onChange} onEdit={onEdit} />
@@ -150,6 +159,9 @@ export default function AtlasSidebar({
     </div> : <>
       <button className="atlas-create" onClick={() => onEdit({ type: 'create', kind: 'document', parentId: null })}>
         <Icon name="plus" />Создать
+      </button>
+      <button className="mini atlas-tasks-link" aria-current={tasksActive ? 'page' : undefined} onClick={onTasks}>
+        <ListChecks size={18} />Все задачи
       </button>
       <div className="atlas-scroll">
         <h2 className="eyebrow"><Icon name="star" />Избранное</h2>

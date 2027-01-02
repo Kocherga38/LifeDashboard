@@ -1,5 +1,6 @@
 import { EditorState, NodeSelection, TextSelection } from 'prosemirror-state'
-import { EditorView } from 'prosemirror-view'
+import { checklistText, flattenTasks, taskText } from '../../shared/atlas-tasks'
+import { EditorView, type NodeViewConstructor } from 'prosemirror-view'
 import { baseKeymap, chainCommands, toggleMark } from 'prosemirror-commands'
 import { keymap } from 'prosemirror-keymap'
 import { undo, redo, history } from 'prosemirror-history'
@@ -34,10 +35,10 @@ export function editorState(doc: Node) {
   ] })
 }
 
-export function previewView(host: HTMLElement, doc: Node, preview: (asset: Asset) => void) {
+export function previewView(host: HTMLElement, doc: Node, preview: (asset: Asset) => void, checklist: NodeViewConstructor) {
   return new EditorView(host, {
     state: EditorState.create({ doc }), editable: () => false,
-    nodeViews: { asset: assetView(preview), fold: foldView },
+    nodeViews: { asset: assetView(preview), fold: foldView, checklist },
     handleDOMEvents: { click: (_, event) => {
       if (!(event.target as Element).closest('a[href^="atlas:"]')) return false
       event.preventDefault()
@@ -51,15 +52,27 @@ export function previewView(host: HTMLElement, doc: Node, preview: (asset: Asset
 export function showMatch(view: EditorView, [start, end]: [number, number]) {
   const { doc } = view.state
   let offset = 0, first = true
+  let taskId: string | undefined
   let from: number | undefined, to: number | undefined, asset: number | undefined
   doc.descendants((node, pos) => {
     const file = node.type === schema.nodes.asset
-    if (node.isTextblock || file) {
+    const tasks = node.type === schema.nodes.checklist ? checklistText(node.attrs.items) : ''
+    if (node.isTextblock || file || tasks) {
       if (!first) offset++
       first = false
     }
-    const length = node.isText ? node.nodeSize : file ? node.attrs.name.length :
-      node.type === schema.nodes.hard_break ? 1 : 0
+    if (tasks && offset <= start && start < offset + tasks.length) {
+      let at = offset
+      for (const { task } of flattenTasks(node.attrs.items)) {
+        at += taskText(task).length + 1
+        if (start < at) {
+          taskId = task.id
+          break
+        }
+      }
+    }
+    const length = tasks.length || (node.isText ? node.nodeSize : file ? node.attrs.name.length :
+      node.type === schema.nodes.hard_break ? 1 : 0)
     if (file && offset <= start && start < offset + length) asset = pos
     if (node.isText) {
       if (offset <= start && start < offset + length) from = pos + start - offset
@@ -67,6 +80,7 @@ export function showMatch(view: EditorView, [start, end]: [number, number]) {
     }
     offset += length
   })
+  if (taskId) return { taskId }
   const selection = asset !== undefined ? NodeSelection.create(doc, asset) :
     from !== undefined && to !== undefined ? TextSelection.create(doc, from, to) : null
   if (!selection) return

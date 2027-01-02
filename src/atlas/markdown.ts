@@ -91,6 +91,10 @@ export function markdownSource(doc: Node) {
   }
   function emit(node: Node) {
     const name = node.type.name
+    if (name === 'checklist') {
+      boundary(node, 'keep', 'Чек-лист · ' + (node.attrs.items[0]?.title.slice(0, 60) || 'Задачи'))
+      return
+    }
     if (name === 'columns' || name === 'column' || name === 'fold') {
       boundary(node, 'start', name === 'fold' ? 'fold · ' + node.attrs.title : name)
       node.forEach(emit)
