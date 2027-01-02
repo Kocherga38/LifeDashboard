@@ -6,12 +6,13 @@ import { flattenTasks, taskProgress, toggleTask } from '../../shared/atlas-tasks
 import type { AtlasTask, Progress } from '../../shared/atlas-tasks'
 import type { AtlasTree } from './tree'
 
-export type TaskRow = { item: AtlasItem; pos: number; task: AtlasTask; depth: number }
+type Entry = { pos: number; task: AtlasTask; depth: number }
+export type TaskRow = Entry & { item: AtlasItem; document: AtlasDocument; cardId?: string }
 export type TaskFilter = { folder: string; status: string; due: string }
 export const noFilters: TaskFilter = { folder: '', status: '', due: '' }
 
 function collect(document: AtlasDocument) {
-  const rows: Omit<TaskRow, 'item'>[] = []
+  const rows: Entry[] = []
   const progress = { done: 0, total: 0 }
   schema.nodeFromJSON(document.body).descendants((node, pos) => {
     if (node.type !== schema.nodes.checklist) return
@@ -29,17 +30,23 @@ const cached = new WeakMap<AtlasDocument, ReturnType<typeof collect>>()
 export function indexTasks(tree: AtlasTree) {
   const rows: TaskRow[] = []
   const progress = new Map<string, Progress>()
-  for (const item of tree.ordered) {
-    if (item.kind !== 'document' || !item.document) continue
-    const entry = cached.get(item.document) ?? collect(item.document)
-    cached.set(item.document, entry)
-    if (!entry.progress.total) continue
-    for (const row of entry.rows) rows.push({ ...row, item })
+  function add(item: AtlasItem, document: AtlasDocument, cardId?: string) {
+    const entry = cached.get(document) ?? collect(document)
+    cached.set(document, entry)
+    if (!entry.progress.total) return
+    for (const row of entry.rows) rows.push({ ...row, item, document, cardId })
     for (const ancestor of [...tree.parents(item), item]) {
       const current = progress.get(ancestor.id) ?? { done: 0, total: 0 }
       current.done += entry.progress.done
       current.total += entry.progress.total
       progress.set(ancestor.id, current)
+    }
+  }
+  for (const item of tree.ordered) {
+    if (item.kind === 'document' && item.document) add(item, item.document)
+    // Linked views have no tasks of their own. Count each source only in its folder.
+    if (item.kind === 'board') for (const card of item.board?.cards ?? []) {
+      if (card.kind === 'text') add(item, card.document, card.id)
     }
   }
   return { rows, progress }
@@ -63,8 +70,8 @@ export function filterTasks(rows: TaskRow[], tree: AtlasTree, filter: TaskFilter
   })
 }
 
-export function toggleFromSummary({ item, task, pos }: TaskRow) {
-  const doc = schema.nodeFromJSON(item.document!.body)
+export function toggleFromSummary({ document, task, pos }: TaskRow) {
+  const doc = schema.nodeFromJSON(document.body)
   const list = doc.nodeAt(pos)!
   const items = toggleTask(list.attrs.items, task.id)
   return EditorState.create({ doc }).tr.setNodeMarkup(pos, undefined, { ...list.attrs, items }).doc

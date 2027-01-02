@@ -46,13 +46,13 @@ export function AllTasks({ rows, tree, filter, setFilter, toggle, open, busy, st
     </div>
     {!matches.length && <div className="atlas-task-empty"><ListChecks />
       {!rows.length ? <>
-        <strong>Здесь появятся задачи из документов</strong>
-        <span>Открой документ и выбери «Вставить» → «Чек-лист».</span>
+        <strong>Здесь появятся задачи из документов и досок</strong>
+        <span>В документе или карточке выбери «Вставить» → «Чек-лист».</span>
       </> : <strong>Нет задач с такими фильтрами</strong>}
     </div>}
     {matches.map((row, i) => {
       const { item, task, depth } = row
-      return <Fragment key={item.id + task.id}>
+      return <Fragment key={item.id + (row.cardId ?? '') + task.id}>
         {matches[i - 1]?.item !== item && <button className="mini atlas-task-path" onClick={() => open(row)}>
           <PageIcon item={item} />{path(item)}<ArrowUpRight />
         </button>}

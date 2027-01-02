@@ -41,7 +41,7 @@ export function assetView(preview: (asset: Asset) => void): NodeViewConstructor 
         event.preventDefault()
         resize.setPointerCapture(event.pointerId)
         const left = dom.getBoundingClientRect().left
-        const width = dom.parentElement!.clientWidth
+        const width = dom.parentElement!.getBoundingClientRect().width
         const original = dom.style.width
         let percent = node.attrs.width
         resize.onpointermove = move => {

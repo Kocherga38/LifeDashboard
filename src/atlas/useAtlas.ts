@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AtlasAction, AtlasItem, AtlasState } from '../../shared/atlas'
+import type { AtlasBoard } from '../../shared/atlas-board'
 import type { AtlasDocument } from '../../shared/atlas-document'
 import { api } from '../api'
 
-type Draft = Pick<AtlasItem, 'id' | 'revision' | 'document'>
+type Draft = Pick<AtlasItem, 'id' | 'revision' | 'document' | 'board'>
 type SaveResult = Pick<AtlasItem, 'revision' | 'updatedAt'>
 
 function send<T>(path: string, method: string, body: unknown) {
@@ -20,7 +21,7 @@ export function useAtlas() {
   const [failure, setFailure] = useState<{ message: string; action: AtlasAction }>()
   const held = useRef(false)
   const writing = useRef(false)
-  const draft = useRef<Draft | null>(null)
+  const drafts = useRef(new Map<string, Draft>())
   const saving = useRef<Promise<boolean> | null>(null)
   const timer = useRef<number | undefined>(undefined)
 
@@ -35,7 +36,7 @@ export function useAtlas() {
 
   useEffect(() => {
     function warn(event: BeforeUnloadEvent) {
-      if (held.current || draft.current || writing.current) {
+      if (held.current || drafts.current.size || writing.current) {
         event.preventDefault()
         event.returnValue = true
       }
@@ -47,16 +48,17 @@ export function useAtlas() {
     }
   }, [])
 
-  // Only one document can be active. A switch, close or structural change waits for
-  // all its edits, including text typed while the previous request was in flight.
+  // A board and its linked documents can all be edited before the next flush.
+  // Coalesce by page and only advance that page's revision after a response.
   async function saveDraft() {
     setSaveError('')
     try {
-      while (draft.current) {
-        const sent = draft.current
+      while (drafts.current.size) {
+        const sent = drafts.current.values().next().value!
         const result = await send<SaveResult>('/api/atlas/' + sent.id, 'PATCH', sent)
-        if (draft.current === sent) draft.current = null
-        else draft.current.revision = result.revision
+        const current = drafts.current.get(sent.id)!
+        if (current === sent) drafts.current.delete(sent.id)
+        else current.revision = result.revision
         setData(prev => ({
           ...prev!,
           items: prev!.items.map(item => item.id === sent.id ? { ...item, ...result } : item)
@@ -72,15 +74,24 @@ export function useAtlas() {
 
   function flush() {
     window.clearTimeout(timer.current)
-    if (!draft.current) return Promise.resolve(true)
+    if (!drafts.current.size) return Promise.resolve(true)
     return saving.current ??= saveDraft()
   }
 
   function edit(item: AtlasItem, content: string, document: AtlasDocument) {
-    draft.current = { id: item.id, revision: draft.current?.revision ?? item.revision, document }
+    queue(item, { document }, { content, document })
+  }
+
+  function editBoard(item: AtlasItem, board: AtlasBoard) {
+    queue(item, { board }, { board })
+  }
+
+  function queue(item: AtlasItem, value: Pick<Draft, 'document' | 'board'>, patch: Partial<AtlasItem>) {
+    const revision = drafts.current.get(item.id)?.revision ?? item.revision
+    drafts.current.set(item.id, { id: item.id, revision, ...value })
     setData(prev => ({
       ...prev!,
-      items: prev!.items.map(row => row.id === item.id ? { ...row, content, document } : row)
+      items: prev!.items.map(row => row.id === item.id ? { ...row, ...patch } : row)
     }))
     setDirty(true)
     window.clearTimeout(timer.current)
@@ -109,6 +120,6 @@ export function useAtlas() {
     data, loadError, reload: () => setAttempt(n => n + 1),
     busy, dirty, saveError, failure, dismissError: () => setFailure(undefined),
     hold: (value: boolean) => { held.current = value },
-    edit, change, flush, leave: async () => !held.current && !writing.current && await flush() && !held.current
+    edit, editBoard, change, flush, leave: async () => !held.current && !writing.current && await flush() && !held.current
   }
 }

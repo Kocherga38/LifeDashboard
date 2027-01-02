@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import type { Node } from 'prosemirror-model'
 import { EditorView } from 'prosemirror-view'
@@ -6,7 +7,7 @@ import { BookOpen, Code2, History, PencilLine, SlidersHorizontal, X } from 'luci
 import type { AtlasItem } from '../../shared/atlas'
 import { defaults, fromText, plainText, schema } from '../../shared/atlas-document'
 import type { Appearance, AtlasDocument } from '../../shared/atlas-document'
-import type { AtlasTree } from './tree'
+import type { AtlasTree, DocumentMatch } from './tree'
 import { assetView, fileUrl, foldView, upload } from './assets'
 import type { Asset } from './assets'
 import { DocTools, Popover } from './DocTools'
@@ -26,14 +27,14 @@ type Props = {
   item: AtlasItem
   tree: AtlasTree
   busy: boolean
-  status: ReactNode
-  title: (reading: boolean) => ReactNode
-  match?: [number, number] | { taskId: string }
+  match?: DocumentMatch
   onOpen: (item: AtlasItem) => void
   onEdit: (item: AtlasItem, content: string, value: AtlasDocument) => void
   onHold: (value: boolean) => void
-  flush: () => Promise<boolean>
-}
+} & (
+  | { canvas: { tools: HTMLElement | null; focus: boolean } }
+  | { canvas?: undefined; status: ReactNode; title: (reading: boolean) => ReactNode; flush: () => Promise<boolean> }
+)
 
 const modes = { Editor: PencilLine, Markdown: Code2, Reading: BookOpen }
 
@@ -85,7 +86,7 @@ function AppearancePanel({ value: a, update, cover }: {
 }
 
 export default function DocumentEditor(props: Props) {
-  const { item, busy, tree, onHold, match } = props
+  const { item, busy, tree, onHold, match, canvas } = props
   const host = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const purpose = useRef<Purpose>('file')
@@ -147,7 +148,11 @@ export default function DocumentEditor(props: Props) {
       } }
     })
     setView(editor)
-    return () => { editor.destroy(); onHold(false) }
+    if (canvas?.focus) editor.focus()
+    return () => {
+      editor.destroy()
+      if (!canvas) onHold(false)
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -230,8 +235,11 @@ export default function DocumentEditor(props: Props) {
     }
   }
 
+  const tools = view && mode === 'Editor' && <div inert={locked}>
+    <DocTools view={view} tree={tree} pick={pick} />
+  </div>
   return <div className="atlas-document" data-mode={mode}>
-    <div className="doc-bar">
+    {!canvas && <div className="doc-bar">
       <div className="type-switch">
         {(Object.keys(modes) as Mode[]).map(name => {
           const Icon = modes[name]
@@ -249,10 +257,8 @@ export default function DocumentEditor(props: Props) {
           }} />
         </Popover>
       </>}
-    </div>
-    {view && mode === 'Editor' && <div inert={locked}>
-      <DocTools view={view} tree={tree} pick={pick} />
     </div>}
+    {canvas ? canvas.tools && createPortal(tools, canvas.tools) : tools}
     {warning && <div role="alert" className="doc-warning">
       <span>{warning}</span>
       {invalid ? <button className="secondary" onClick={() => {
@@ -265,10 +271,12 @@ export default function DocumentEditor(props: Props) {
     <div className="doc-scroll">
       {appearance.cover && <img className="doc-cover" src={fileUrl(appearance.cover)}
         style={{ objectPosition: 'center ' + appearance.position + '%' }} alt="Обложка" />}
-      <div className="doc-sheet" style={{ width: appearance.width + '%' }} data-font={appearance.font}>
-        <div className="atlas-meta"><span>{['Atlas', ...tree.parents(item).map(row => row.title)].join(' / ')}</span></div>
-        {appearance.emoji && <div className="doc-emoji">{appearance.emoji}</div>}
-        {props.title(mode === 'Reading')}
+      <div className="doc-sheet" style={{ width: canvas ? '100%' : appearance.width + '%' }} data-font={appearance.font}>
+        {!canvas && <>
+          <div className="atlas-meta"><span>{['Atlas', ...tree.parents(item).map(row => row.title)].join(' / ')}</span></div>
+          {appearance.emoji && <div className="doc-emoji">{appearance.emoji}</div>}
+          {props.title(mode === 'Reading')}
+        </>}
         {checklists.portals}
         <div inert={locked} hidden={mode === 'Markdown'} ref={host} className="doc-host"
           data-empty={view?.state.doc.childCount === 1 && view.state.doc.firstChild?.type === schema.nodes.paragraph && !view.state.doc.firstChild.content.size} />

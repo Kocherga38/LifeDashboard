@@ -6,7 +6,7 @@ import { percent, type Progress } from '../../shared/atlas-tasks'
 import { Icon, PageIcon } from './Icons'
 import type { Editor } from './AtlasDialog'
 import { findMatches } from './tree'
-import type { AtlasTree } from './tree'
+import type { AtlasMatch, AtlasTree } from './tree'
 
 type Props = {
   tree: AtlasTree
@@ -19,7 +19,7 @@ type Props = {
   onTasks: () => void
   onCollapse: () => void
   onToggle: (id: string) => void
-  onOpen: (item: AtlasItem, match?: [number, number]) => void
+  onOpen: (item: AtlasItem, match?: AtlasMatch) => void
   onChange: (action: AtlasAction) => void
   onEdit: (editor: Editor) => void
 }
@@ -145,9 +145,9 @@ export default function AtlasSidebar({
     {term ? <div className="atlas-scroll">
       <h2 className="eyebrow">Результаты · {results.length}</h2>
       {!results.length && <p className="muted">Ничего не найдено</p>}
-      {results.map(({ item, titleIndex, index, excerpt }) => <button key={item.id} className="mini atlas-result" onClick={() => {
+      {results.map(({ item, titleIndex, target, key, excerpt }) => <button key={key} className="mini atlas-result" onClick={() => {
         setQuery('')
-        onOpen(item, index >= 0 ? [index, index + term.length] : undefined)
+        onOpen(item, target)
       }}>
         <strong><PageIcon item={item} /><span>{titleIndex < 0 ? item.title : <>
           {item.title.slice(0, titleIndex)}<mark>{item.title.slice(titleIndex, titleIndex + term.length)}</mark>
