@@ -11,6 +11,7 @@ import { assetView, fileUrl, foldView, upload } from './assets'
 import type { Asset } from './assets'
 import { DocTools, Popover } from './DocTools'
 import { editorState, showMatch } from './EditorView'
+import { useChecklistViews } from './checklistViews'
 import { insertBlock } from './blocks'
 import { markdownSource } from './markdown'
 import { Versions } from './Versions'
@@ -27,7 +28,7 @@ type Props = {
   busy: boolean
   status: ReactNode
   title: (reading: boolean) => ReactNode
-  match?: [number, number]
+  match?: [number, number] | { taskId: string }
   onOpen: (item: AtlasItem) => void
   onEdit: (item: AtlasItem, content: string, value: AtlasDocument) => void
   onHold: (value: boolean) => void
@@ -101,6 +102,8 @@ export default function DocumentEditor(props: Props) {
   const [historyOpen, setHistoryOpen] = useState(false)
   const appearance = item.document?.appearance ?? defaults
   const locked = busy || uploading
+  const [taskTarget, setTaskTarget] = useState<{ taskId: string }>()
+  const checklists = useChecklistViews(mode === 'Editor', taskTarget)
   const sentBody = useRef<AtlasDocument['body']>(null)
   const latest = useRef({ props, attach, save })
   latest.current = { props, attach, save }
@@ -119,7 +122,7 @@ export default function DocumentEditor(props: Props) {
     const editor = new EditorView(host.current!, {
       state: editorState(doc),
       attributes: { role: 'textbox', 'aria-label': 'Текст документа', 'aria-multiline': 'true' },
-      nodeViews: { asset: assetView(setAsset), fold: foldView },
+      nodeViews: { asset: assetView(setAsset), fold: foldView, checklist: checklists.nodeView },
       dispatchTransaction(tr) {
         const next = editor.state.apply(tr)
         editor.updateState(next)
@@ -159,9 +162,14 @@ export default function DocumentEditor(props: Props) {
   }, [item.document, view])
 
   useEffect(() => {
-    if (!match || !view || invalid) return
+    if (!match || !view || invalid) {
+      setTaskTarget(undefined)
+      return
+    }
     if (mode === 'Markdown') setMode('Editor')
-    const frame = requestAnimationFrame(() => showMatch(view, match))
+    const frame = requestAnimationFrame(() => {
+      setTaskTarget(Array.isArray(match) ? showMatch(view, match) : match)
+    })
     return () => cancelAnimationFrame(frame)
   }, [view, match])
 
@@ -261,7 +269,8 @@ export default function DocumentEditor(props: Props) {
         <div className="atlas-meta"><span>{['Atlas', ...tree.parents(item).map(row => row.title)].join(' / ')}</span></div>
         {appearance.emoji && <div className="doc-emoji">{appearance.emoji}</div>}
         {props.title(mode === 'Reading')}
-        <div hidden={mode === 'Markdown'} ref={host} className="doc-host"
+        {checklists.portals}
+        <div inert={locked} hidden={mode === 'Markdown'} ref={host} className="doc-host"
           data-empty={view?.state.doc.childCount === 1 && view.state.doc.firstChild?.type === schema.nodes.paragraph && !view.state.doc.firstChild.content.size} />
         {mode === 'Markdown' && <>
           {conversion.current?.protected && <p className="doc-hint">Строки «atlas» сохраняют сложные блоки. Изменяй их в Editor.</p>}

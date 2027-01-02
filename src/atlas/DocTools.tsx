@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Bold, Italic, Underline, Strikethrough, List, ListOrdered, TextQuote, Link2,
-  Rows3, Table2, Columns2, Columns3, Minus, ImagePlus, Paperclip, ChevronDown, Plus,
+  Rows3, ListChecks, Table2, Columns2, Columns3, Minus, ImagePlus, Paperclip, ChevronDown, Plus,
   Highlighter, Baseline, PanelTopClose, Undo2, Redo2, Pilcrow } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { lift, setBlockType, toggleMark, wrapIn } from 'prosemirror-commands'
@@ -153,6 +153,7 @@ export function DocTools({ view, tree, pick }: {
   const inFold = parents.includes('fold')
   const inTable = isInTable(state)
   const options: [string, LucideIcon, () => void][] = [
+    ['Чек-лист', ListChecks, () => insertBlock(view, nodes.checklist.create())],
     ['Таблица', Table2, () => insertBlock(view, table())],
     ['Две колонки', Columns2, () => insertBlock(view, columns(2))],
     ['Три колонки', Columns3, () => insertBlock(view, columns(3))],

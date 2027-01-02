@@ -4,6 +4,7 @@ import { defaults, fromText, schema } from '../../shared/atlas-document'
 import type { AtlasDocument } from '../../shared/atlas-document'
 import type { Asset } from './assets'
 import { fileUrl } from './assets'
+import { useChecklistViews } from './checklistViews'
 import { previewView } from './EditorView'
 
 type Version = { id: string; recordedAt: string; revision: string; excerpt: string }
@@ -17,6 +18,7 @@ export function Versions({ id, close, restore, preview }: {
   const [selected, setSelected] = useState<string>()
   const [snapshot, setSnapshot] = useState<AtlasDocument>()
   const [error, setError] = useState('')
+  const checklists = useChecklistViews()
   const host = useRef<HTMLDivElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
 
@@ -45,7 +47,7 @@ export function Versions({ id, close, restore, preview }: {
 
   useEffect(() => {
     if (!snapshot) return
-    const view = previewView(host.current!, schema.nodeFromJSON(snapshot.body), preview)
+    const view = previewView(host.current!, schema.nodeFromJSON(snapshot.body), preview, checklists.nodeView)
     return () => view.destroy()
   }, [snapshot, preview])
 
@@ -66,6 +68,7 @@ export function Versions({ id, close, restore, preview }: {
         {snapshot?.appearance.cover && <img className="doc-cover" src={fileUrl(snapshot.appearance.cover)}
           style={{ objectPosition: 'center ' + snapshot.appearance.position + '%' }} alt="" />}
         {snapshot && <small>{snapshot.appearance.emoji} {snapshot.appearance.width}%</small>}
+        {checklists.portals}
         <div ref={host} style={{ width: (snapshot?.appearance.width ?? 100) + '%' }} />
       </div>
     </div>

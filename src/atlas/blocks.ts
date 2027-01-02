@@ -39,6 +39,14 @@ export function insertBlock(view: EditorView, block: Node) {
   tr.setSelection(TextSelection.near(tr.doc.resolve(cursor), 1))
   view.dispatch(tr.scrollIntoView())
   view.focus()
+  if (block.type === n.checklist) {
+    // The task input is rendered by React after the editor transaction.
+    const host = view.nodeDOM(pos)
+    requestAnimationFrame(() => {
+      if (host instanceof HTMLElement && host.isConnected)
+        host.querySelector<HTMLInputElement>('.atlas-task-add input')?.focus()
+    })
+  }
 }
 
 export function unwrap(view: EditorView, name: 'columns' | 'fold') {

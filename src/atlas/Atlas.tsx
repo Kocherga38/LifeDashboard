@@ -1,6 +1,11 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import type { AtlasAction, AtlasItem } from '../../shared/atlas'
+import { ListChecks } from 'lucide-react'
+import { plainText } from '../../shared/atlas-document'
+import { AllTasks } from './AllTasks'
+import { indexTasks, noFilters, toggleFromSummary } from './tasks'
+import type { TaskRow } from './tasks'
 import DocumentEditor from './Document'
 import AtlasDialog from './AtlasDialog'
 import type { Editor } from './AtlasDialog'
@@ -9,6 +14,9 @@ import { AtlasLogo, Icon, PageIcon } from './Icons'
 import { atlasTree } from './tree'
 import { useAtlas } from './useAtlas'
 import './atlas.css'
+import './tasks.css'
+
+const summary = 'all-tasks'
 
 export type AtlasHandle = { leave: () => Promise<boolean> }
 
@@ -21,10 +29,12 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   const [tabs, setTabs] = useState<string[]>([])
   const [activeId, setActiveId] = useState<string>()
   const [editor, setEditor] = useState<Editor>()
-  const [selection, setSelection] = useState<[number, number]>()
+  const [selection, setSelection] = useState<[number, number] | { taskId: string }>()
+  const [filter, setFilter] = useState(noFilters)
   const activeTab = useRef<HTMLDivElement>(null)
   const { data, failure, saveError, busy, dirty } = store
   const tree = useMemo(() => atlasTree(data?.items ?? [], data?.sort ?? 'manual'), [data])
+  const tasks = useMemo(() => indexTasks(tree), [tree])
   const active = activeId && tree.byId.get(activeId)
 
   useEffect(() => {
@@ -56,7 +66,20 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
     setActiveId(id)
   }
 
-  async function open(item: AtlasItem, match?: [number, number]) {
+  async function openTasks() {
+    if (await store.leave()) activate(summary)
+  }
+
+  function toggleTask(row: TaskRow) {
+    // The autosave queue owns one document at a time. Finish each summary
+    // change before accepting a toggle on a potentially different page.
+    if (busy || dirty || saveError) return
+    const node = toggleFromSummary(row)
+    store.edit(row.item, plainText(node), { ...row.item.document!, body: node.toJSON() })
+    void store.flush()
+  }
+
+  async function open(item: AtlasItem, match?: [number, number] | { taskId: string }) {
     const path = tree.parents(item).map(row => row.id)
     if (item.kind === 'folder') {
       reveal([...path, item.id])
@@ -89,7 +112,8 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
     setEditor(undefined)
     // A folder deletion can affect several tabs, including changes made in another window.
     const next = atlasTree(result.items, result.sort)
-    keepTabs(tabs.filter(id => next.byId.has(id)))
+    keepTabs(tabs.filter(id => id === summary || next.byId.has(id)))
+    if (filter.folder && !next.byId.has(filter.folder)) setFilter({ ...filter, folder: '' })
     setExpanded(prev => new Set([...prev].filter(id => next.byId.has(id))))
     if (result.createdId || action.type === 'move') {
       const id = action.type === 'move' ? action.id : result.createdId!
@@ -126,7 +150,8 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
 
   return <main className={`atlas ${focus ? 'atlas-focus' : ''}`} aria-label="Atlas">
     {!collapsed && !focus && <AtlasSidebar tree={tree} activeId={activeId} expanded={expanded}
-      sort={data.sort} busy={busy} onToggle={toggle} onOpen={open} onChange={change}
+      sort={data.sort} busy={busy} progress={tasks.progress} onTasks={openTasks} tasksActive={activeId === summary}
+      onToggle={toggle} onOpen={open} onChange={change}
       onEdit={edit} onCollapse={() => setCollapsed(true)} />}
     <section className="atlas-space card">
       <div className="atlas-toolbar">
@@ -134,18 +159,19 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
           onClick={() => setCollapsed(false)}><Icon name="panel" /></button>}
         {!focus && <div className="atlas-tabs" aria-label="Открытые страницы">
           {tabs.map(id => {
-            const item = tree.byId.get(id)!
+            const item = tree.byId.get(id)
+            const label = item?.title ?? 'Все задачи'
             return <div key={id} className={`atlas-tab ${activeId === id ? 'current' : ''}`} ref={activeId === id ? activeTab : null}>
-              <button className="mini" onClick={() => open(item)} aria-current={activeId === id ? 'page' : undefined} title={item.title}>
-                <PageIcon item={item} /><span>{item.title}</span>
+              <button className="mini" onClick={() => item ? open(item) : openTasks()} aria-current={activeId === id ? 'page' : undefined} title={label}>
+                {item ? <PageIcon item={item} /> : <ListChecks size={16} />}<span>{label}</span>
               </button>
-              <button className="icon-button" onClick={() => closeTab(id)} aria-label={`Закрыть «${item.title}»`} title="Закрыть">
+              <button className="icon-button" onClick={() => closeTab(id)} aria-label={`Закрыть «${label}»`} title="Закрыть">
                 <Icon name="close" />
               </button>
             </div>
           })}
         </div>}
-        {active && <button className="mini atlas-mode" onClick={() => setFocus(!focus)}>
+        {activeId && <button className="mini atlas-mode" onClick={() => setFocus(!focus)}>
           <Icon name={focus ? 'exit' : 'focus'} />{focus ? 'Выйти из режима концентрации' : 'Концентрация'}
         </button>}
       </div>
@@ -154,7 +180,10 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
         <button className="secondary" disabled={busy} onClick={() => saveError ? store.flush() : change(failure!.action)}>Повторить</button>
         {!saveError && <button className="icon-button" aria-label="Скрыть ошибку" onClick={store.dismissError}><Icon name="close" /></button>}
       </div>}
-      {!active ? <div className="atlas-welcome">
+      {activeId === summary ? <AllTasks tree={tree} rows={tasks.rows} status={status}
+        filter={filter} setFilter={setFilter} busy={busy || dirty || !!saveError}
+        toggle={toggleTask} open={({ item, task }) => open(item, { taskId: task.id })} />
+      : !active ? <div className="atlas-welcome">
         <AtlasLogo />
         <h2>Atlas</h2>
         <button onClick={() => edit({ type: 'create', kind: 'document', parentId: null })}>
