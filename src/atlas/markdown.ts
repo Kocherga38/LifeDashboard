@@ -18,33 +18,36 @@ md.inline.ruler.before('autolink', 'atlas-style', (state, silent) => {
   state.pos += match[0].length
   return true
 })
-md.core.ruler.after('inline', 'cell-paragraphs', state => {
-  // GFM drops surplus cells. Refuse the edit instead of losing the rightmost text.
-  const lines = state.src.split('\n')
-  for (const token of state.tokens) {
-    if (token.type !== 'table_open' || !token.map) continue
-    const [start, end] = token.map
-    const count = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).length
-    const width = count(lines[start])
-    for (let i = start + 2; i < end; i++) {
-      if (count(lines[i]) > width) throw new Error('В таблице больше ячеек, чем заголовков.')
+export function markdownParser(md: InstanceType<typeof MarkdownIt>) {
+  md.core.ruler.after('inline', 'cell-paragraphs', state => {
+    // GFM drops surplus cells. Refuse the edit instead of losing the rightmost text.
+    const lines = state.src.split('\n')
+    for (const token of state.tokens) {
+      if (token.type !== 'table_open' || !token.map) continue
+      const [start, end] = token.map
+      const count = (line: string) => line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).length
+      const width = count(lines[start])
+      for (let i = start + 2; i < end; i++) {
+        if (count(lines[i]) > width) throw new Error('В таблице больше ячеек, чем заголовков.')
+      }
     }
-  }
-  state.tokens = state.tokens.flatMap(token => {
-    if (/^t[hd]_open$/.test(token.type)) return [token, new state.Token('paragraph_open', 'p', 1)]
-    if (/^t[hd]_close$/.test(token.type)) return [new state.Token('paragraph_close', 'p', -1), token]
-    return [token]
+    state.tokens = state.tokens.flatMap(token => {
+      if (/^t[hd]_open$/.test(token.type)) return [token, new state.Token('paragraph_open', 'p', 1)]
+      if (/^t[hd]_close$/.test(token.type)) return [new state.Token('paragraph_close', 'p', -1), token]
+      return [token]
+    })
   })
-})
-const parser = new MarkdownParser(schema, md, {
-  ...defaultMarkdownParser.tokens,
-  image: { node: 'asset', getAttrs() { throw new Error('Вставляй изображения через Editor.') } },
-  s: { mark: 'strike' }, u: { mark: 'underline' },
-  ink: { mark: 'ink', getAttrs: token => ({ color: token.attrGet('color') }) },
-  highlight: { mark: 'highlight', getAttrs: token => ({ color: token.attrGet('color') }) },
-  table: { block: 'table' }, thead: { ignore: true }, tbody: { ignore: true },
-  tr: { block: 'table_row' }, th: { block: 'table_header' }, td: { block: 'table_cell' }
-})
+  return new MarkdownParser(schema, md, {
+    ...defaultMarkdownParser.tokens,
+    image: { node: 'asset', getAttrs() { throw new Error('Вставляй изображения через Editor.') } },
+    s: { mark: 'strike' }, u: { mark: 'underline' },
+    ink: { mark: 'ink', getAttrs: token => ({ color: token.attrGet('color') }) },
+    highlight: { mark: 'highlight', getAttrs: token => ({ color: token.attrGet('color') }) },
+    table: { block: 'table' }, thead: { ignore: true }, tbody: { ignore: true },
+    tr: { block: 'table_row' }, th: { block: 'table_header' }, td: { block: 'table_cell' }
+  })
+}
+const parser = markdownParser(md)
 const serializer = new MarkdownSerializer({
   ...defaultMarkdownSerializer.nodes,
   table(state, table) {

@@ -1,7 +1,8 @@
+import { Transfer } from './Transfer'
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Ref } from 'react'
-import type { AtlasAction, AtlasItem } from '../../shared/atlas'
-import { ListChecks } from 'lucide-react'
+import type { AtlasAction, AtlasItem, AtlasState } from '../../shared/atlas'
+import { Download, ListChecks } from 'lucide-react'
 import { plainText } from '../../shared/atlas-document'
 import { setCardDocument } from '../../shared/atlas-board'
 import Board from './Board'
@@ -15,39 +16,48 @@ import AtlasSidebar from './AtlasSidebar'
 import { AtlasLogo, Icon, PageIcon } from './Icons'
 import { atlasTree, type AtlasMatch } from './tree'
 import { useAtlas } from './useAtlas'
+import { remember, restoreTabs, summary } from './session'
 import './atlas.css'
 import './tasks.css'
-
-const summary = 'all-tasks'
 
 export type AtlasHandle = { leave: () => Promise<boolean> }
 
 export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   const store = useAtlas()
   useImperativeHandle(ref, () => ({ leave: store.leave }))
-  const [collapsed, setCollapsed] = useState(false)
-  const [focus, setFocus] = useState(false)
-  const [expanded, setExpanded] = useState(new Set<string>())
-  const [tabs, setTabs] = useState<string[]>([])
-  const [activeId, setActiveId] = useState<string>()
+  const { data } = store
+  if (!data) return <main>
+    {store.loadError
+      ? <p role="alert">Не удалось открыть Atlas. {store.loadError} <button className="secondary" onClick={store.reload}>Повторить</button></p>
+      : <p className="muted">Открываем Atlas…</p>}
+  </main>
+
+  return <Workspace store={store} data={data} />
+}
+
+function Workspace({ store, data }: { store: ReturnType<typeof useAtlas>; data: AtlasState }) {
+  const tree = useMemo(() => atlasTree(data.items, data.sort), [data])
+  const [initial] = useState(() => restoreTabs(tree))
+  const [collapsed, setCollapsed] = useState(initial.collapsed)
+  const [focus, setFocus] = useState(initial.focus)
+  const [expanded, setExpanded] = useState(initial.expanded)
+  const [tabs, setTabs] = useState(initial.tabs)
+  const [activeId, setActiveId] = useState(initial.activeId)
+  useEffect(() => {
+    remember('tabs', { tabs, activeId, collapsed, focus, expanded: [...expanded] })
+  }, [tabs, activeId, collapsed, focus, expanded])
+  const [transfer, setTransfer] = useState<'import' | 'export'>()
   const [editor, setEditor] = useState<Editor>()
   const [selection, setSelection] = useState<AtlasMatch>()
   const [filter, setFilter] = useState(noFilters)
   const activeTab = useRef<HTMLDivElement>(null)
-  const { data, failure, saveError, busy, dirty } = store
-  const tree = useMemo(() => atlasTree(data?.items ?? [], data?.sort ?? 'manual'), [data])
+  const { failure, saveError, busy, dirty } = store
   const tasks = useMemo(() => indexTasks(tree), [tree])
   const active = activeId && tree.byId.get(activeId)
 
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [activeId, selection, focus])
-
-  if (!data) return <main>
-    {store.loadError
-      ? <p role="alert">Не удалось открыть Atlas. {store.loadError} <button className="secondary" onClick={store.reload}>Повторить</button></p>
-      : <p className="muted">Открываем Atlas…</p>}
-  </main>
 
   function toggle(id: string) {
     setExpanded(prev => {
@@ -66,6 +76,21 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
     setSelection(undefined)
     setTabs(prev => prev.includes(id) ? prev : [...prev, id])
     setActiveId(id)
+  }
+
+  async function startTransfer(mode: 'import' | 'export') {
+    if (await store.leave()) {
+      setTransfer(mode)
+      store.dismissError()
+    }
+  }
+
+  async function importVault(body: string) {
+    const result = await store.importVault(body)
+    const next = atlasTree(result.items, result.sort)
+    keepTabs(tabs.filter(id => id === summary || next.byId.has(id)))
+    reveal([result.createdId])
+    setCollapsed(false)
   }
 
   async function openTasks() {
@@ -152,7 +177,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
 
   return <main className={`atlas ${focus ? 'atlas-focus' : ''}`} aria-label="Atlas">
     {!collapsed && !focus && <AtlasSidebar tree={tree} activeId={activeId} expanded={expanded}
-      sort={data.sort} busy={busy} progress={tasks.progress} onTasks={openTasks} tasksActive={activeId === summary}
+      sort={data.sort} busy={busy} progress={tasks.progress} onTransfer={startTransfer} onTasks={openTasks} tasksActive={activeId === summary}
       onToggle={toggle} onOpen={open} onChange={change}
       onEdit={edit} onCollapse={() => setCollapsed(true)} />}
     <section className="atlas-space card">
@@ -173,6 +198,9 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
             </div>
           })}
         </div>}
+        {active && collapsed && !focus && <button className="mini" onClick={() => startTransfer('export')}>
+          <Download size={15} />Экспорт
+        </button>}
         {activeId && <button className="mini atlas-mode" onClick={() => setFocus(!focus)}>
           <Icon name={focus ? 'exit' : 'focus'} />{focus ? 'Выйти из режима концентрации' : 'Концентрация'}
         </button>}
@@ -197,7 +225,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
         <button className="secondary" onClick={() => edit({ type: 'create', kind: 'board', parentId: null })}>
           <Icon name="board" />Создать доску<Icon name="plus" />
         </button>
-        <button className="mini" disabled><Icon name="import" />Импортировать<small>Недоступно</small></button>
+        <button className="mini" onClick={() => startTransfer('import')}><Icon name="import" />Импортировать<small>Obsidian</small></button>
       </div> : active.kind === 'document' ?
         <DocumentEditor key={active.id} item={active} tree={tree}
           match={selection && ('taskId' in selection || Array.isArray(selection)) ? selection : undefined}
@@ -207,6 +235,8 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
           target={selection && ('cardId' in selection || 'edgeId' in selection) ? selection : undefined}
           onEdit={store.edit} onBoard={store.editBoard} onHold={store.hold} onOpen={open} />}
     </section>
+    {transfer && <Transfer mode={transfer} tree={tree} active={active || undefined}
+      onImport={importVault} onClose={() => setTransfer(undefined)} />}
     {editor && <AtlasDialog editor={editor} tree={tree} busy={busy} error={saveError || failure?.message}
       onSubmit={change} onClose={() => edit()} />}
   </main>

@@ -1,3 +1,4 @@
+import { useScroll } from './session'
 import { Fragment } from 'react'
 import type { ReactNode } from 'react'
 import { ArrowUpRight, ListChecks } from 'lucide-react'
@@ -18,10 +19,11 @@ export function AllTasks({ rows, tree, filter, setFilter, toggle, open, busy, st
   status: ReactNode
 }) {
   const day = useToday()
+  const scroll = useScroll('all-tasks')
   const matches = filterTasks(rows, tree, filter, day)
   const path = (row: TaskRow['item']) => [...tree.parents(row), row].map(item => item.title).join(' / ')
   const filtered = filter.folder || filter.status || filter.due
-  return <div className="atlas-page atlas-all-tasks">
+  return <div ref={scroll} className="atlas-page atlas-all-tasks">
     <div className="atlas-meta"><span>Atlas</span><span role="status">{status}</span></div>
     <div className="atlas-title"><h2>Все задачи</h2></div>
     <div className="atlas-filters">

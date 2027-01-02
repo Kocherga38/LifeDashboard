@@ -1,7 +1,8 @@
+import { useScroll } from './session'
 import { useRef, useState } from 'react'
 import type { DragEvent, ReactNode } from 'react'
 import type { AtlasAction, AtlasItem, AtlasSort } from '../../shared/atlas'
-import { ListChecks } from 'lucide-react'
+import { Download, ListChecks, Upload } from 'lucide-react'
 import { percent, type Progress } from '../../shared/atlas-tasks'
 import { Icon, PageIcon } from './Icons'
 import type { Editor } from './AtlasDialog'
@@ -16,6 +17,7 @@ type Props = {
   busy: boolean
   progress: Map<string, Progress>
   tasksActive: boolean
+  onTransfer: (mode: 'import' | 'export') => void
   onTasks: () => void
   onCollapse: () => void
   onToggle: (id: string) => void
@@ -52,12 +54,13 @@ function Actions({ item, onChange, onEdit }: Pick<Props, 'onChange' | 'onEdit'> 
 }
 
 export default function AtlasSidebar({
-  tree, activeId, expanded, sort, busy, progress, onTasks, tasksActive, onCollapse, onToggle, onOpen, onChange, onEdit
+  tree, activeId, expanded, sort, busy, progress, onTransfer, onTasks, tasksActive, onCollapse, onToggle, onOpen, onChange, onEdit
 }: Props) {
   const [query, setQuery] = useState('')
   const [dragged, setDragged] = useState<string>()
   const [drop, setDrop] = useState<Drop>()
   const term = query.trim()
+  const scroll = useScroll(term ? undefined : 'tree')
   const results = findMatches(tree.ordered, term)
   const favorites = tree.ordered.filter(item => item.pinned)
 
@@ -160,10 +163,14 @@ export default function AtlasSidebar({
       <button className="atlas-create" onClick={() => onEdit({ type: 'create', kind: 'document', parentId: null })}>
         <Icon name="plus" />Создать
       </button>
+      <div className="atlas-transfers">
+        <button className="mini" disabled={busy} onClick={() => onTransfer('import')}><Upload size={15} />Импорт</button>
+        <button className="mini" disabled={busy} onClick={() => onTransfer('export')}><Download size={15} />Экспорт</button>
+      </div>
       <button className="mini atlas-tasks-link" aria-current={tasksActive ? 'page' : undefined} onClick={onTasks}>
         <ListChecks size={18} />Все задачи
       </button>
-      <div className="atlas-scroll">
+      <div ref={scroll} className="atlas-scroll">
         <h2 className="eyebrow"><Icon name="star" />Избранное</h2>
         {!favorites.length && <p className="muted">Здесь появятся закреплённые документы и доски.</p>}
         {favorites.map(item => <div key={item.id} className={`atlas-row ${activeId === item.id ? 'current' : ''}`}>

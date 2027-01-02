@@ -1,3 +1,4 @@
+import { remember, resumeAtlas } from './atlas/session'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 import Operations from './Operations'
@@ -64,7 +65,7 @@ function tabsInOrder(order: string[]) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('today')
+  const [tab, setTab] = useState<Tab>(() => resumeAtlas() ? 'atlas' : 'today')
   const [goalMonth, setGoalMonth] = useState(() => today().slice(0, 7))
   const [orderedTabs, setOrderedTabs] = useState(tabs)
   const [ordering, setOrdering] = useState(false)
@@ -95,6 +96,7 @@ export default function App() {
   async function navigate(next: Tab) {
     if (tab === 'atlas' && next !== tab && atlas.current && !(await atlas.current.leave())) return
     if (next === 'goals') setGoalMonth(today().slice(0, 7))
+    remember('open', next === 'atlas')
     setTab(next)
     setNavigationOpen(false)
   }

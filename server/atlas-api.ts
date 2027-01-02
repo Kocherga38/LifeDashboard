@@ -1,3 +1,5 @@
+import { batchLimit, importType } from '../shared/atlas-import.js'
+import { insertBatch } from './atlas-import.js'
 import { validateBoard } from '../shared/atlas-board.js'
 import { plainText, uuid, validateDocument } from '../shared/atlas-document.js'
 import { atlasFiles } from './atlas-files.js'
@@ -119,11 +121,11 @@ export function createAtlasApi(db: DB) {
   app.get('/api/atlas', async (_req, res) => {
     res.json(await readAtlas(db))
   })
-  app.post('/api/atlas', async (req, res) => {
+  const transaction = (apply: typeof changeTree | typeof insertBatch): express.RequestHandler => async (req, res) => {
     const client = await db.connect()
     try {
       await client.query('BEGIN')
-      const createdId = await changeTree(client, req.body)
+      const createdId = await apply(client, req.body)
       const state = await readAtlas(client)
       await client.query('COMMIT')
       res.json({ ...state, createdId })
@@ -131,7 +133,9 @@ export function createAtlasApi(db: DB) {
       await client.query('ROLLBACK')
       throw error
     } finally { client.release() }
-  })
+  }
+  app.post('/api/atlas', transaction(changeTree))
+  app.post('/api/atlas/import', express.json({ type: importType, limit: batchLimit }), transaction(insertBatch))
 
   // Each board or document has its own revision, including documents edited on a board.
   app.patch('/api/atlas/:id', async (req, res) => {
