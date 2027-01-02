@@ -1,3 +1,4 @@
+import { importType } from '../../shared/atlas-import'
 import { useEffect, useRef, useState } from 'react'
 import type { AtlasAction, AtlasItem, AtlasState } from '../../shared/atlas'
 import type { AtlasBoard } from '../../shared/atlas-board'
@@ -98,6 +99,22 @@ export function useAtlas() {
     if (!saving.current) timer.current = window.setTimeout(flush, 450)
   }
 
+  async function importVault(body: string) {
+    if (held.current || writing.current || !(await flush())) throw new Error('Сначала сохрани текущие правки.')
+    writing.current = true
+    setBusy(true)
+    try {
+      const result = await api<AtlasState & { createdId: string }>('/api/atlas/import', {
+        method: 'POST', headers: { 'Content-Type': importType }, body
+      })
+      setData(result)
+      return result
+    } finally {
+      writing.current = false
+      setBusy(false)
+    }
+  }
+
   async function change(action: AtlasAction) {
     if (held.current || writing.current) return
     writing.current = true
@@ -120,6 +137,6 @@ export function useAtlas() {
     data, loadError, reload: () => setAttempt(n => n + 1),
     busy, dirty, saveError, failure, dismissError: () => setFailure(undefined),
     hold: (value: boolean) => { held.current = value },
-    edit, editBoard, change, flush, leave: async () => !held.current && !writing.current && await flush() && !held.current
+    edit, editBoard, change, importVault, flush, leave: async () => !held.current && !writing.current && await flush() && !held.current
   }
 }

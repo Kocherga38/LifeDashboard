@@ -1,0 +1,23 @@
+.atlas-transfers { display: flex; gap: 8px; margin-top: 9px; }
+.atlas-transfers .mini { flex: 1; padding: 9px 4px; font-size: 13px; border: 1px solid var(--line); color: var(--ink); }
+.atlas-transfers svg { color: var(--accent); }
+.atlas .atlas-transfer { width: 610px; max-height: 92dvh; overflow-y: auto; }
+.atlas .atlas-transfer[open] { display: grid; gap: 14px; }
+.atlas-transfer p, .atlas-transfer small { color: var(--muted-ink); font-size: 13px; }
+.atlas-transfer .negative { color: #ffb1a3; }
+.transfer-line, .transfer-actions, .transfer-total { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.transfer-line { justify-content: space-between; }
+.transfer-line .mini { font-size: 13px; color: var(--accent); }
+.transfer-actions { justify-content: flex-end; }
+.transfer-total { padding: 12px 14px; color: var(--accent); background: #badb9510; border-radius: 12px; font-size: 13px; }
+.transfer-total strong { display: flex; gap: 8px; overflow-wrap: anywhere; margin-right: auto; }
+.transfer-list { border: 1px solid var(--line); border-radius: 12px; overflow-y: auto; max-height: min(32dvh, 336px); }
+.transfer-list label { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 12px; color: var(--ink); cursor: pointer; }
+.transfer-list label + label { border-top: 1px solid var(--line); }
+.transfer-list label:hover { background: #c5dbb10a; }
+.transfer-list label span { overflow-wrap: anywhere; font-weight: 500; font-size: 14px; }
+.transfer-list small { margin-left: auto; }
+.atlas-transfer .transfer-list input { flex: none; width: 16px; height: 16px; padding: 0; margin: 0; accent-color: var(--accent); }
+.transfer-report { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.transfer-report ul { padding-left: 20px; margin: 6px 0; max-height: 15dvh; overflow-y: auto; color: #ebc8a4; }
+.transfer-report summary { cursor: pointer; }

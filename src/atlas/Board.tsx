@@ -1,3 +1,5 @@
+import { makeId } from './id'
+import { remember, restoreCamera } from './session'
 import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { DragEvent, PointerEvent, ReactNode } from 'react'
 import {
@@ -36,14 +38,6 @@ type Drag = Point & { pointer: number } & (
 
 const treeDrag = 'application/x-trellis-atlas'
 const isEditor = (card: BoardCard) => card.kind === 'text' || card.kind === 'link'
-
-function makeId() {
-  // randomUUID is restricted to secure contexts, but Trellis also runs on a LAN.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 15) | 64
-  bytes[8] = (bytes[8] & 63) | 128
-  return Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('')
-}
 
 // Pan and zoom change the surrounding transform, not the editor state.
 // Keep the ProseMirror trees out of pointer-move and wheel renders.
@@ -123,7 +117,12 @@ export default function Board({ item, tree, title, status, busy, target, onBoard
     setCamera(fit(bounds, el.clientWidth, el.clientHeight))
   }
 
-  useLayoutEffect(() => { show(board.cards) }, [])
+  const [savedCamera] = useState(() => restoreCamera(item.id))
+  useLayoutEffect(() => {
+    if (savedCamera) setCamera(savedCamera)
+    else show(board.cards)
+  }, [])
+  useLayoutEffect(() => { remember('board.' + item.id, camera) }, [item.id, camera])
   useLayoutEffect(() => {
     if (!target) return
     const id = 'cardId' in target ? target.cardId : target.edgeId

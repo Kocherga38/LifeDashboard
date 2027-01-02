@@ -1,3 +1,4 @@
+import { useScroll } from './session'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
@@ -87,6 +88,7 @@ function AppearancePanel({ value: a, update, cover }: {
 
 export default function DocumentEditor(props: Props) {
   const { item, busy, tree, onHold, match, canvas } = props
+  const scroll = useScroll(canvas ? undefined : item.id, !!match)
   const host = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const purpose = useRef<Purpose>('file')
@@ -268,7 +270,7 @@ export default function DocumentEditor(props: Props) {
         <button className="icon-button" aria-label="Скрыть" onClick={() => { setWarning(''); setRetry(undefined) }}><X /></button>
       </>}
     </div>}
-    <div className="doc-scroll">
+    <div ref={scroll} className="doc-scroll">
       {appearance.cover && <img className="doc-cover" src={fileUrl(appearance.cover)}
         style={{ objectPosition: 'center ' + appearance.position + '%' }} alt="Обложка" />}
       <div className="doc-sheet" style={{ width: canvas ? '100%' : appearance.width + '%' }} data-font={appearance.font}>
