@@ -3,6 +3,8 @@ import type { Ref } from 'react'
 import type { AtlasAction, AtlasItem } from '../../shared/atlas'
 import { ListChecks } from 'lucide-react'
 import { plainText } from '../../shared/atlas-document'
+import { setCardDocument } from '../../shared/atlas-board'
+import Board from './Board'
 import { AllTasks } from './AllTasks'
 import { indexTasks, noFilters, toggleFromSummary } from './tasks'
 import type { TaskRow } from './tasks'
@@ -11,7 +13,7 @@ import AtlasDialog from './AtlasDialog'
 import type { Editor } from './AtlasDialog'
 import AtlasSidebar from './AtlasSidebar'
 import { AtlasLogo, Icon, PageIcon } from './Icons'
-import { atlasTree } from './tree'
+import { atlasTree, type AtlasMatch } from './tree'
 import { useAtlas } from './useAtlas'
 import './atlas.css'
 import './tasks.css'
@@ -29,7 +31,7 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   const [tabs, setTabs] = useState<string[]>([])
   const [activeId, setActiveId] = useState<string>()
   const [editor, setEditor] = useState<Editor>()
-  const [selection, setSelection] = useState<[number, number] | { taskId: string }>()
+  const [selection, setSelection] = useState<AtlasMatch>()
   const [filter, setFilter] = useState(noFilters)
   const activeTab = useRef<HTMLDivElement>(null)
   const { data, failure, saveError, busy, dirty } = store
@@ -71,15 +73,15 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
   }
 
   function toggleTask(row: TaskRow) {
-    // The autosave queue owns one document at a time. Finish each summary
-    // change before accepting a toggle on a potentially different page.
     if (busy || dirty || saveError) return
     const node = toggleFromSummary(row)
-    store.edit(row.item, plainText(node), { ...row.item.document!, body: node.toJSON() })
+    const document = { ...row.document, body: node.toJSON() }
+    if (row.cardId) store.editBoard(row.item, setCardDocument(row.item.board!, row.cardId, document))
+    else store.edit(row.item, plainText(node), document)
     void store.flush()
   }
 
-  async function open(item: AtlasItem, match?: [number, number] | { taskId: string }) {
+  async function open(item: AtlasItem, match?: AtlasMatch) {
     const path = tree.parents(item).map(row => row.id)
     if (item.kind === 'folder') {
       reveal([...path, item.id])
@@ -182,7 +184,10 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
       </div>}
       {activeId === summary ? <AllTasks tree={tree} rows={tasks.rows} status={status}
         filter={filter} setFilter={setFilter} busy={busy || dirty || !!saveError}
-        toggle={toggleTask} open={({ item, task }) => open(item, { taskId: task.id })} />
+        toggle={toggleTask} open={({ item, task, cardId }) => {
+          const match = { taskId: task.id }
+          return open(item, cardId ? { cardId, match } : match)
+        }} />
       : !active ? <div className="atlas-welcome">
         <AtlasLogo />
         <h2>Atlas</h2>
@@ -194,17 +199,13 @@ export default function Atlas({ ref }: { ref: Ref<AtlasHandle> }) {
         </button>
         <button className="mini" disabled><Icon name="import" />Импортировать<small>Недоступно</small></button>
       </div> : active.kind === 'document' ?
-        <DocumentEditor key={active.id} item={active} tree={tree} match={selection}
+        <DocumentEditor key={active.id} item={active} tree={tree}
+          match={selection && ('taskId' in selection || Array.isArray(selection)) ? selection : undefined}
           status={status} title={reading => pageTitle(active, reading)} busy={busy} onOpen={open}
           onEdit={store.edit} onHold={store.hold} flush={store.flush} />
-      : <div className="atlas-page">
-        <div className="atlas-meta">
-          <span>{['Atlas', ...tree.parents(active).map(row => row.title)].join(' / ')}</span>
-          <span role="status">{status}</span>
-        </div>
-        {pageTitle(active)}
-        <div className="atlas-board" role="region" aria-label="Пустая доска" />
-      </div>}
+      : <Board key={active.id} item={active} tree={tree} title={pageTitle(active)} status={status} busy={busy}
+          target={selection && ('cardId' in selection || 'edgeId' in selection) ? selection : undefined}
+          onEdit={store.edit} onBoard={store.editBoard} onHold={store.hold} onOpen={open} />}
     </section>
     {editor && <AtlasDialog editor={editor} tree={tree} busy={busy} error={saveError || failure?.message}
       onSubmit={change} onClose={() => edit()} />}

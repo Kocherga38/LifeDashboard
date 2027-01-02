@@ -1,3 +1,4 @@
+import { validateBoard } from '../shared/atlas-board.js'
 import { plainText, uuid, validateDocument } from '../shared/atlas-document.js'
 import { atlasFiles } from './atlas-files.js'
 import { randomUUID } from 'node:crypto'
@@ -7,7 +8,7 @@ import type { AtlasAction } from '../shared/atlas.js'
 import type { DB, Queryable } from './database.js'
 
 async function readAtlas(db: Queryable) {
-  const { rows } = await db.query(`SELECT id, parent_id AS "parentId", kind, title, content, document,
+  const { rows } = await db.query(`SELECT id, parent_id AS "parentId", kind, title, content, document, board,
     pinned, position, revision, created_at AS "createdAt", updated_at AS "updatedAt"
     FROM atlas_items ORDER BY position, id`)
   const sort = (await db.query("SELECT value FROM app_settings WHERE key='atlas-sort'")).rows[0]?.value
@@ -84,10 +85,10 @@ async function changeTree(db: Queryable, action: AtlasAction) {
         SELECT child.id, gen_random_uuid(), copies.new_id
         FROM atlas_items child JOIN copies ON child.parent_id=copies.id
       )
-      INSERT INTO atlas_items(id,parent_id,kind,title,content,document,position)
+      INSERT INTO atlas_items(id,parent_id,kind,title,content,document,board,position)
         SELECT c.new_id, c.new_parent, a.kind,
           CASE WHEN a.id=$1 THEN left(a.title,191) || ' (копия)' ELSE a.title END,
-          a.content, a.document, CASE WHEN a.id=$1 THEN $3 ELSE a.position END
+          a.content, a.document, a.board, CASE WHEN a.id=$1 THEN $3 ELSE a.position END
         FROM copies c JOIN atlas_items a ON a.id=c.id`, [item.id, id, nextPosition(item.parent_id)])
       return id
     }
@@ -132,11 +133,41 @@ export function createAtlasApi(db: DB) {
     } finally { client.release() }
   })
 
-  // Autosave updates only one document, even if its location or title has changed.
+  // Each board or document has its own revision, including documents edited on a board.
   app.patch('/api/atlas/:id', async (req, res) => {
     const { revision, document = null } = req.body ?? {}
     if (!uuid.test(req.params.id) || !Number.isSafeInteger(revision) || revision < 0)
       throw new Error('Проверь документ и номер версии.')
+    if (req.body.board !== undefined) {
+      const { board } = req.body
+      if (document !== null || req.body.content !== undefined) throw new Error('Проверь данные доски.')
+      const { files, images, links } = validateBoard(board)
+      if (files.length) {
+        const found = await db.query('SELECT id,mime FROM atlas_files WHERE id=ANY($1::uuid[])', [files])
+        if (found.rows.length !== files.length || found.rows.some(row => images.has(row.id) && !row.mime.startsWith('image/')))
+          throw new Error('Проверь изображения и вложения доски.')
+      }
+      if (links.length) {
+        // A deleted source may leave a placeholder. Allow keeping or removing
+        // existing placeholders, never creating links to folders or boards.
+        const found = await db.query(`SELECT id::text AS id FROM atlas_items WHERE kind='document' AND id=ANY($1::uuid[])
+          UNION SELECT card->>'documentId' FROM atlas_items a, jsonb_array_elements(a.board->'cards') card
+          WHERE a.id=$2 AND card->>'kind'='link'`, [links, req.params.id])
+        const allowed = new Set(found.rows.map(row => row.id))
+        if (links.some(id => !allowed.has(id))) throw new Error('Один из документов недоступен. Убери его с доски.')
+      }
+      const { rows } = await db.query(`UPDATE atlas_items SET board=$2::jsonb,
+        revision=CASE WHEN board=$2::jsonb THEN revision ELSE revision+1 END,
+        updated_at=CASE WHEN board=$2::jsonb THEN updated_at ELSE now() END
+        WHERE id=$1 AND kind='board' AND (revision=$3 OR board=$2::jsonb)
+        RETURNING revision, updated_at AS "updatedAt"`, [req.params.id, board, revision])
+      if (!rows.length) {
+        res.status(409).json({ error: 'Доска изменена или удалена в другом окне. Проверь изменения перед обновлением страницы.' })
+        return
+      }
+      res.json(rows[0])
+      return
+    }
     let content = req.body?.content
     if (document !== null) {
       const { body, files } = validateDocument(document)

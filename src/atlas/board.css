@@ -1,0 +1,196 @@
+.atlas-canvas {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  container: board / inline-size;
+}
+.atlas-canvas .lucide { flex: none; width: 16px; height: 16px; stroke-width: 1.8; }
+.canvas-top, .canvas-buttons, .canvas-instructions, .canvas-handle, .canvas-card-actions, .canvas-zoom {
+  display: flex;
+  align-items: center;
+}
+.canvas-top {
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  background: #1b2a22;
+  border-bottom: 1px solid var(--line);
+}
+.canvas-top .atlas-title { flex: 1 1 90px; gap: 4px; align-items: center; justify-content: start; margin: 0; min-width: 0; }
+.canvas-top .atlas-title h2 { font-size: 17px; letter-spacing: -.025em; }
+.canvas-top .atlas-title .mini { display: block; font-size: inherit; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.canvas-top .atlas-title svg { width: 15px; height: 15px; }
+.canvas-top .atlas-title .icon-button svg { width: 17px; height: 17px; }
+.canvas-top .doc-state { min-width: 84px; display: flex; justify-content: end; }
+.canvas-buttons { gap: 2px; flex-wrap: wrap; }
+.atlas .canvas-buttons .mini { padding: 8px; color: #c3d6c6; font-size: 12px; font-weight: 550; gap: 6px; }
+.atlas .canvas-buttons .mini svg { color: var(--accent); }
+.atlas .canvas-buttons [aria-pressed=true] { color: var(--lime); background: #b8d98d22; }
+/* Selecting a card on pointerdown must not move its controls before click,
+   especially when native WebKit selects are taller than the tool icons. */
+.canvas-context { background: #18251f; position: relative; z-index: 1; height: 46px; flex: none; }
+.canvas-context .doc-tools { flex-wrap: nowrap; overflow: auto; scrollbar-width: thin; height: 46px; padding-block: 4px; }
+.canvas-context .doc-context { position: absolute; top: 100%; width: 100%; }
+.canvas-context .doc-tools select { height: 32px; }
+.canvas-context .doc-tools > * { flex: none; }
+.canvas-instructions { gap: 10px; padding: 6px 16px; font-size: 12px; color: #a7b9ac; height: 46px; overflow: auto; border-bottom: 1px solid var(--line); }
+.canvas-instructions > svg { color: var(--accent); }
+.canvas-instructions input { flex: 1; font-size: 13px; padding: 7px 10px; min-width: 0; }
+.canvas-instructions .mini { color: var(--lime); margin-left: auto; font-size: 12px; }
+@container board (max-width: 760px) {
+  .canvas-buttons { order: 2; flex-basis: 100%; }
+  .canvas-top { gap: 2px; padding: 6px 12px; }
+}
+
+.atlas-board {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: clip;
+  isolation: isolate;
+  overscroll-behavior: contain;
+  background: radial-gradient(circle, #40594a 1px, transparent 1.35px) #101c17;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.canvas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; width: 0; height: 0; }
+.canvas-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  background: radial-gradient(ellipse at center, #17291ff5 0, #12241cc2 28%, transparent 58%);
+  pointer-events: none;
+  color: #a3b6a8;
+  font-size: 14px;
+  gap: 8px;
+  text-align: center;
+}
+.canvas-empty strong { font-size: 20px; letter-spacing: -.03em; color: #e2ecdf; }
+.canvas-empty .lucide { width: 32px; height: 32px; color: var(--lime); margin-bottom: 6px; }
+.canvas-zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 12px;
+  border: 1px solid #405448;
+  box-shadow: 0 4px 16px #0e1c1599;
+  background: #1e3028;
+  cursor: default;
+}
+.atlas .canvas-zoom .mini { min-width: 52px; font-size: 12px; color: #e1efdf; font-variant-numeric: tabular-nums; }
+.atlas .canvas-zoom .icon-button { color: #bdcfbf; }
+.canvas-card {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: #1c2b24;
+  border: 1.5px solid #4d6755;
+  box-shadow: 0 7px 22px #040e0933;
+  cursor: default;
+  z-index: 2;
+}
+.canvas-card[data-kind=rect] { border-radius: 2px; background: #b1d88717; border-color: #94b97a; box-shadow: none; z-index: 0; }
+.canvas-card[data-kind=link] { border-color: #6a937f; }
+.canvas-card:is([data-selected=true],[data-source=true]) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.canvas-card[data-selected=true]:not([data-kind=rect]) { z-index: 3; }
+.canvas-object { position: absolute; inset: 0; border-radius: inherit; cursor: grab; }
+.canvas-object img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+.canvas-handle {
+  height: 36px;
+  flex: none;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 46px 0 12px;
+  background: #263a2f;
+  border-radius: 13px 13px 0 0;
+  color: #c6d9c8;
+  cursor: grab;
+  font-weight: 600;
+  font-size: 13px;
+}
+.canvas-handle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-handle svg:first-child { color: #93aa9b; }
+.canvas-card[data-kind=link] .canvas-handle { padding-right: 72px; background: #233d33; color: #d3ebc6; }
+.canvas-card-actions { position: absolute; top: 4px; right: 5px; z-index: 2; cursor: default; }
+.canvas-card-actions .icon-button { padding: 5px; color: #c5d5c9; }
+.canvas-card[data-kind=image] .canvas-card-actions, .canvas-card[data-kind=rect] .canvas-card-actions {
+  background: #1a2c22ed;
+  border-radius: 7px;
+  opacity: 0;
+}
+.canvas-card:is(:hover, :focus-within,[data-selected=true]) .canvas-card-actions { opacity: 1; }
+.atlas .canvas-card .canvas-resize {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  padding: 0;
+  background: var(--lime);
+  border: 2px solid #1c3025;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  opacity: 0;
+  cursor: nwse-resize;
+  z-index: 3;
+}
+.atlas .canvas-card:is(:hover,:focus-within,[data-selected=true]) .canvas-resize { opacity: 1; }
+.atlas-board[data-drag=pan], .atlas-board[data-drag=move] { cursor: grabbing; }
+.atlas-board[data-drag=resize] { cursor: nwse-resize; }
+.atlas-board[data-drag] .canvas-world { pointer-events: none; }
+.canvas-card > p { padding: 16px; }
+.canvas-card .atlas-document {
+  cursor: text;
+  position: relative;
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: normal;
+  overflow: hidden;
+  border-radius: 0 0 13px 13px;
+}
+.canvas-card .doc-sheet { max-width: none; padding: 13px 12px 20px 28px; }
+.canvas-card .doc-cover { height: 92px; }
+.canvas-card .doc-host .ProseMirror { font-size: 15px; min-height: 98px; padding-bottom: 22px; }
+.canvas-card .doc-scroll { overscroll-behavior: contain; }
+.canvas-card .doc-grip { margin-left: -22px; }
+.canvas-card .doc-warning { font-size: 12px; padding: 6px; }
+.canvas-card .atlas-task-line { gap: 3px; }
+.canvas-card .atlas-task-line .icon-button:not(.atlas-check) { padding: 4px; }
+.canvas-card .atlas-task-title { font-size: 14px; }
+.canvas-lines { position: absolute; overflow: visible; pointer-events: none; z-index: 1; }
+.canvas-edge, .canvas-edge-hit { fill: none; }
+.canvas-edge-hit { stroke-width: 18; stroke: transparent; cursor: pointer; pointer-events: stroke; }
+.canvas-edge { stroke-width: 2; stroke: #98bf8c; }
+.canvas-lines g:is(:hover,[data-selected=true]) .canvas-edge { stroke-width: 3; stroke: var(--lime); }
+.atlas .canvas-world .canvas-caption {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  background: #1c3025;
+  border: 1px solid #5b7d59;
+  color: #d9eacb;
+  width: max-content;
+  max-width: 196px;
+  max-height: 84px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 4px 8px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.atlas .canvas-world .canvas-caption:is(:hover:not(:disabled),[data-selected=true]) { background: #314a38; border-color: var(--lime); }
+.atlas .canvas-caption svg { width: 12px; height: 12px; }
+.atlas .canvas-connect { position: absolute; inset: 0; z-index: 5; cursor: crosshair; }
+.atlas .canvas-connect:hover { outline: 2px solid var(--lime); }
+.atlas-board[data-linking=true] .canvas-caption, .atlas-board[data-linking=true] .canvas-edge-hit { pointer-events: none; }

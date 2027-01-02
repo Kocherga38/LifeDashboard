@@ -138,7 +138,6 @@
 .atlas-welcome button:disabled { opacity: .72; }
 .atlas-welcome small { font-size: 11px; font-weight: 400; }
 .atlas-page { display: flex; flex: 1; flex-direction: column; width: min(100%, 950px); margin: 0 auto; padding: clamp(24px, 4vw, 60px); min-height: 0; overflow: auto; }
-.atlas-page:has(.atlas-board) { width: 100%; padding: 26px; }
 .atlas-meta { color: var(--muted-ink); font-size: 12px; }
 .atlas-meta [role="status"] { display: inline-flex; flex: none; align-items: center; gap: 6px; }
 .atlas-meta svg { color: var(--accent); width: 16px; }
@@ -148,7 +147,6 @@
 .atlas-title .mini svg { opacity: .3; }
 .atlas-title .mini:hover svg { opacity: 1; }
 .atlas-title .icon-button svg { width: 22px; height: 22px; }
-.atlas-board { flex: 1; min-height: 140px; border-radius: 14px; background: radial-gradient(#34483a 1px, transparent 1.2px) 0 0 / 21px 21px, #132019; }
 
 .atlas-dialog { width: 438px; max-width: 94%; border-radius: 22px; border: 1px solid #465f49; background: var(--paper); color: var(--ink); padding: 26px; }
 .atlas-dialog::backdrop { background: #060f0b99; backdrop-filter: blur(3px); }

@@ -250,6 +250,7 @@ export async function migrate(db: DB) {
     )`)
     await client.query('CREATE INDEX IF NOT EXISTS atlas_parent_idx ON atlas_items(parent_id,position)')
     await client.query('ALTER TABLE atlas_items ADD COLUMN IF NOT EXISTS document JSONB')
+    await client.query('ALTER TABLE atlas_items ADD COLUMN IF NOT EXISTS board JSONB')
     await client.query(`CREATE TABLE IF NOT EXISTS atlas_files(
       id UUID PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL
     )`)
